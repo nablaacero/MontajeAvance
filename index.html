@@ -30,7 +30,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 .bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
 .nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.8</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v2.0</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -137,7 +137,7 @@ async function permisoEscritura(){
 }
 async function init(){
   try{
-    API=await TrimbleConnectWorkspace.connect(window.parent,(ev,d)=>{if(ev==='viewer.onSelectionChanged')readSel();if(ev==='extension.accessToken'){const t=d&&d.data!==undefined?d.data:d;if(t&&t!=='pending'&&t!=='denied'){tok=t;if(esperaTok){esperaTok(t);esperaTok=null}}}},30000);
+    API=await TrimbleConnectWorkspace.connect(window.parent,(ev,d)=>{if(ev==='viewer.onSelectionChanged')readSel();if(ev==='viewer.onModelStateChanged'||ev==='viewer.onModelReset'){clearTimeout(tModel);tModel=setTimeout(revisarModelos,2500)}if(ev==='extension.accessToken'){const t=d&&d.data!==undefined?d.data:d;if(t&&t!=='pending'&&t!=='denied'){tok=t;if(esperaTok){esperaTok(t);esperaTok=null}}}},30000);
     try{proy=(await API.project.getProject()).name||proy}catch(e){}
     try{const u=await API.user.getUser();user=u.email||u.id||user}catch(e){}
     try{state=JSON.parse(localStorage.getItem(key())||'{}')}catch(e){}
@@ -155,7 +155,7 @@ async function init(){
     }
     if(!puedeMarcar){rol='ver';$('modoSel').value='ver';$('modoSel').querySelector('option[value="marcar"]').disabled=true;try{await paint()}catch(e){}}
     render();aplicarRol();if(avisoRol)say(avisoRol,!puedeMarcar&&avisoRol.startsWith('No se pudo'));else if(!$('msg').classList.contains('warn'))say('Listo. '+Object.keys(state).length+' ensambles con estado registrado.');
-    setTimeout(calcInv,1500);
+    setTimeout(()=>autoInv(),1500);
   }catch(e){say('No se pudo iniciar: '+e.message,1)}
 }
 
@@ -300,8 +300,18 @@ function render(){
 
 // ---- Inventario de ensambles de los modelos cargados (para pendiente y %)
 async function pool(arr,n,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,arr.length)},async()=>{while(i<arr.length){const j=i++;await fn(arr[j],j)}}))}
-async function calcInv(){
-  if(invBusy||!API)return;invBusy=true;render();
+// Un solo cálculo a la vez: si ya hay uno en curso, se espera ese mismo
+let invProm=null,tModel=null,firmaModelos='';
+function calcInv(){if(!invProm)invProm=_calcInv().finally(()=>{invProm=null});return invProm}
+// Reintenta mientras el modelo termina de cargar (cada 5 s, hasta ~2 min)
+async function autoInv(n=0){await calcInv();if((!inv||!inv.length)&&n<24)setTimeout(()=>autoInv(n+1),5000)}
+async function modelosCargados(){let m=[];try{m=(await API.viewer.getModels('loaded'))||[]}catch(e){}if(!m.length)try{m=(await API.viewer.getModels())||[]}catch(e){}return m.map(x=>x.id).sort().join('|')}
+async function revisarModelos(){ // recalcula solo si cambió el conjunto de modelos cargados
+  const f=await modelosCargados();if(f===firmaModelos&&inv&&inv.length)return;
+  firmaModelos=f;inv=null;render();autoInv();
+}
+async function _calcInv(){
+  if(!API)return;invBusy=true;render();firmaModelos=await modelosCargados();
   try{
     (await API.viewer.getModels()).forEach(m=>names[m.id]=m.name);
     const all=(await API.viewer.getObjects())||[],out=[];
@@ -490,7 +500,7 @@ $('bXls').onclick=async()=>{
     D.getColumn(1).numFmt='yyyy-mm-dd';D.getColumn(9).numFmt='#,##0.0';
     const N=filas.length+1,rg=c=>`Detalle!$${c}$2:$${c}$${N}`;
     // ---------- Resumen
-    R.columns=[{width:16},{width:13},{width:13},{width:15},{width:3},{width:14},{width:13},{width:13},{width:14}];
+    R.columns=[{width:16},{width:13},{width:13},{width:15},{width:12},{width:14},{width:13},{width:13},{width:14}];
     try{const r=await fetch('icon.png');if(r.ok){const id=wb.addImage({base64:b64(await r.arrayBuffer()),extension:'png'});R.addImage(id,{tl:{col:2.1,row:0.35},ext:{width:46,height:46}})}}catch(e){}
     // Logo de la empresa (logo.png en el repositorio), arriba a la izquierda, con el ícono de la extensión (más pequeño) a su lado
     try{const r=await fetch('logo.png');if(r.ok){const id=wb.addImage({base64:b64(await r.arrayBuffer()),extension:'png'});R.addImage(id,{tl:{col:0.1,row:0.15},ext:{width:190,height:55}})}}catch(e){}
@@ -541,11 +551,33 @@ $('bXls').onclick=async()=>{
     tipos.forEach((p,i)=>{const k=r3+1+i;R.getCell(k,6).value=p;
       R.getCell(k,7).value={formula:`COUNTIFS(${rg('D')},F${k})`,result:pt[p].n};
       R.getCell(k,8).value={formula:`SUMIFS(${rg('I')},${rg('D')},F${k})/1000`,result:pt[p].w/1000};R.getCell(k,8).numFmt='#,##0.00';
-      R.getCell(k,9).value={formula:`IFERROR(H${k}/${totW?`SUM(${rg('I')})/1000`:'1'},0)`,result:totW?pt[p].w/totW:0};R.getCell(k,9).numFmt='0.0%'});
+      R.getCell(k,9).value={formula:`IFERROR(H${k}/H$${r3+1+tipos.length},0)`,result:totW?pt[p].w/totW:0};R.getCell(k,9).numFmt='0.0%'});
     const rt3=r3+1+tipos.length;R.getCell(rt3,6).value='Total';
     R.getCell(rt3,7).value={formula:`SUM(G${r3+1}:G${rt3-1})`,result:filas.length};R.getCell(rt3,8).value={formula:`SUM(H${r3+1}:H${rt3-1})`,result:totW/1000};R.getCell(rt3,8).numFmt='#,##0.00';total(rt3,6,4);
+    // Tabla 4: avance por modelo (IFC) — A:C modelo, D..H datos
+    const pmod={};filas.forEach(x=>{const m=x.e.modelo||'(sin modelo)';(pmod[m]=pmod[m]||{n:0,w:0});pmod[m].n++;pmod[m].w+=x.w});
+    const imod={};(inv||[]).forEach(a=>{const m=a.modelo||'(sin modelo)';(imod[m]=imod[m]||{n:0,w:0});imod[m].n++;imod[m].w+=a.w||0});
+    const mods=[...new Set([...Object.keys(pmod),...Object.keys(imod)])].sort();
+    let r4=Math.max(rt,rt3)+3;titulo(r4-1,1,'Avance por modelo (IFC)');
+    R.mergeCells(r4,1,r4,3);encab(r4,1,['Modelo']);encab(r4,4,['Ens. montados','Ens. modelo','t montadas','t modelo','% avance (peso)']);
+    R.getRow(r4).height=30;for(let c=1;c<=8;c++)R.getCell(r4,c).alignment={horizontal:'center',vertical:'middle',wrapText:true};
+    mods.forEach((m,i)=>{const k=r4+1+i,a=pmod[m]||{n:0,w:0},b=imod[m];
+      R.mergeCells(k,1,k,3);R.getCell(k,1).value=m;R.getCell(k,1).font={size:10};
+      R.getCell(k,4).value={formula:`COUNTIFS(${rg('H')},A${k})`,result:a.n};
+      R.getCell(k,5).value=b?b.n:'—';
+      R.getCell(k,6).value={formula:`SUMIFS(${rg('I')},${rg('H')},A${k})/1000`,result:a.w/1000};R.getCell(k,6).numFmt='#,##0.00';
+      R.getCell(k,7).value=b?b.w/1000:'—';R.getCell(k,7).numFmt='#,##0.00';
+      R.getCell(k,8).value=b&&b.w?{formula:`IFERROR(F${k}/G${k},0)`,result:a.w/b.w}:'no cargado';R.getCell(k,8).numFmt='0.0%';
+      [4,5,6,7,8].forEach(c=>R.getCell(k,c).alignment={horizontal:'right'})});
+    const rt4=r4+1+mods.length;R.mergeCells(rt4,1,rt4,3);R.getCell(rt4,1).value='Total';
+    R.getCell(rt4,4).value={formula:`SUM(D${r4+1}:D${rt4-1})`,result:filas.length};R.getCell(rt4,6).value={formula:`SUM(F${r4+1}:F${rt4-1})`,result:totW/1000};R.getCell(rt4,6).numFmt='#,##0.00';total(rt4,1,8);
+    // % avance del encabezado (D7) = solo modelos cargados, igual que esta tabla
+    const cargadas=mods.map((m,i)=>imod[m]&&imod[m].w?r4+1+i:null).filter(Boolean);
+    if(cargadas.length){const mw=mods.reduce((t,m)=>t+(imod[m]&&imod[m].w?(pmod[m]||{w:0}).w:0),0);
+      R.getCell('D7').value={formula:`IFERROR((${cargadas.map(k=>'F'+k).join('+')})/(${cargadas.map(k=>'G'+k).join('+')}),0)`,result:mw/modW}}
+    R.getCell(rt4+1,1).value='«t modelo» y «% avance» (también el del encabezado) salen de los modelos cargados en el visor al exportar; «no cargado» = ese IFC no estaba abierto.';R.getCell(rt4+1,1).font={italic:true,size:8,color:{argb:GR}};
     // Gráficas (imagen)
-    let rg0=Math.max(rt,rt3)+3;
+    let rg0=rt4+4;
     const g1=grafica('Toneladas montadas por día',fechas.map(d=>d.slice(5)),fechas.map(d=>pd[d].w/1000),fechas.reduce((a,d)=>(a.push((a.length?a[a.length-1]:0)+pd[d].w/1000),a),[]),'t','#2e9e4f');
     if(g1){titulo(rg0-1,1,'Gráfica: avance por día');R.addImage(wb.addImage({base64:g1,extension:'png'}),{tl:{col:0,row:rg0},ext:{width:720,height:304}});rg0+=23}
     const g2=grafica('Toneladas montadas por tipo de marca',tipos,tipos.map(p=>pt[p].w/1000),null,'t','#16345f');
@@ -583,7 +615,7 @@ $('estr').onclick=async e=>{
     {const l=(inv||[]).filter(a=>tipoA(a)===estr);say(estr==='all'?'Mostrando toda la estructura.':`Vista previa: estructura ${NOM_E[estr]} (${l.length} ensambles).`)}
   }catch(x){say(x.message,1)}
 };
-$('bInv').onclick=()=>{inv=null;calcInv()};
+$('bInv').onclick=async()=>{await calcInv();inv=null;calcInv()};
 $('res').onclick=async e=>{
   const b=e.target.closest('[data-a]');if(!b)return;
   try{
