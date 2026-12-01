@@ -25,12 +25,12 @@ td{padding:5px 0;text-align:right}th:first-child,td:first-child{text-align:left}
 #sel{background:#f3f6fa;border-radius:4px;padding:8px;margin:6px 0;min-height:40px;word-break:break-word}
 #msg{font-size:12px;color:#5a6a7e;margin-top:8px}.warn{color:#b3361b!important}
 a.lnk{color:#16345f;font-size:12px;cursor:pointer;text-decoration:underline;margin-right:12px}
-#res td{font-size:12px}.act{white-space:nowrap}.act a{color:#16345f;cursor:pointer;text-decoration:underline;margin-left:6px;font-size:11px}
+#res td{font-size:12px}.act{white-space:nowrap}.act a{color:#16345f;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:24px;height:22px;margin-left:2px;border-radius:4px}.act a:hover{background:#e6ecf5}.act svg{pointer-events:none}
 tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 .bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
 .nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.1</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.2</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -46,7 +46,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
  <table><tr><th>Grupo</th><th>Ens.</th><th>Ton</th><th>%</th><th></th></tr><tbody id="res"></tbody></table>
  <div id="avance"></div>
  <div class="row"><button class="btn" id="bInv">Actualizar avance</button></div>
- <div class="nota">«ver» muestra solo ese grupo en el modelo · «sel» lo selecciona. % de cada grupo = montado / total del grupo (por peso). Lo pendiente se muestra en gris.</div>
+ <div class="nota">👁 muestra solo esa fila en el modelo (los grupos de color incluyen lo montado y lo pendiente) · ➤ selecciona sus ensambles · ⬡ vuelve a mostrar todo. % de cada grupo = montado / total del grupo (por peso). Lo pendiente se muestra en gris.</div>
 </section>
 <section>
  <h2>ENSAMBLES SELECCIONADOS</h2>
@@ -85,7 +85,20 @@ const say=(t,w)=>{$('msg').textContent=t;$('msg').className=w?'warn':''};
 const key=()=>'avance:'+proy;
 const ASM=o=>/ASSEMBLY/i.test(o.class||''),FAST=o=>/FASTENER/i.test(o.class||''),conLetra=s=>/[A-Za-z]/.test(s||'');
 const selOf=l=>({modelObjectIds:Object.values(l.reduce((m,a)=>{const o=m[a.mid]=m[a.mid]||{modelId:a.mid,objectRuntimeIds:[]};for(const x of (a.ids||[a.rid]))o.objectRuntimeIds.push(x);return m},{}))});
-function pesoDe(o){for(const ps of o.properties||[])for(const q of ps.properties||[])if(/^weightnet_kg$/i.test(q.name)){const v=parseFloat(String(q.value).replace(',','.'));if(isFinite(v))return v}return 0}
+// Peso de una pieza: busca por prioridad en todos los grupos de propiedades (1 solo valor por pieza)
+const ICO={
+  ver:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  sel:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7 17 2.5-7.5L20 10z"/></svg>',
+  todo:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg>'
+};
+const PESO_PROPS=[/^weightnet_kg$/i,/^(net[\s_]*weight|weight[\s_]*net|peso[\s_]*neto)(_kg)?$/i,/^(weight|peso|mass|masa)(_kg)?$/i,/^(gross[\s_]*weight|peso[\s_]*bruto)(_kg)?$/i];
+const num=v=>{let s=String(v??'').trim();if(/\d,\d{3}(\D|$)/.test(s)&&s.includes('.'))s=s.replace(/,/g,'');else s=s.replace(',','.');const x=parseFloat(s);return isFinite(x)?x:null};
+function pesoInfo(o){
+  for(const re of PESO_PROPS)for(const ps of o.properties||[])for(const q of ps.properties||[])
+    if(re.test(String(q.name||'').trim())){const v=num(q.value);if(v!=null&&v>0)return {v,src:ps.name+'.'+q.name}}
+  return {v:0,src:'—'};
+}
+const pesoDe=o=>pesoInfo(o).v;
 async function props(mid,ids){const out=[];for(let i=0;i<ids.length;i+=500)out.push(...await API.viewer.getObjectProperties(mid,ids.slice(i,i+500)));return out}
 
 async function todosIds(){return ((await API.viewer.getObjects())||[]).map(m=>({modelId:m.modelId,objectRuntimeIds:(m.objects||[]).map(o=>o.id)}))}
@@ -241,18 +254,18 @@ async function readSel(){
 
 function render(){
   const T=v=>(v/1000).toFixed(1),P=(a,b)=>b>0?(100*a/b).toFixed(1)+'%':'—',W=l=>l.reduce((t,a)=>t+(a.w||0),0);
-  const act=(k,n)=>`<span class="act"><a data-a="ver" data-k="${k}" data-n="${n}">ver</a><a data-a="sel" data-k="${k}" data-n="${n}">sel</a></span>`;
+  const act=(k,n)=>`<span class="act"><a data-a="ver" data-k="${k}" data-n="${n}" title="Ver solo «${n}»">${ICO.ver}</a><a data-a="sel" data-k="${k}" data-n="${n}" title="Seleccionar «${n}»">${ICO.sel}</a></span>`;
   let filas='',barra='';listas={};
   const base=inv?inv.filter(a=>estr==='all'||tipoDe(a.marca)===estr):null;
   if(base&&base.length){
     const r={},pen=[];GRUPOS.forEach(g=>r[g.k]={m:[],t:[]});
     for(const a of base){const g=r[grupoDe(a.marca).k];g.t.push(a);(state[a.guid]&&state[a.guid].estado==='montado'?g.m:pen).push(a)}
     const mont=GRUPOS.flatMap(g=>r[g.k].m),totW=W(base),mW=W(mont);
-    filas=GRUPOS.map(g=>{const x=r[g.k];listas[g.k]=x.m;
+    filas=GRUPOS.map(g=>{const x=r[g.k];listas[g.k]=x.t;
       return `<tr><td><span class="dot" style="background:${g.hex}"></span>${g.nom}</td><td>${x.m.length}/${x.t.length}</td><td>${T(W(x.m))}/${T(W(x.t))}</td><td>${P(W(x.m),W(x.t))}</td><td>${act(g.k,g.nom)}</td></tr>`}).join('');
     listas.pen=pen;listas.mont=mont;
     filas+=`<tr><td><span class="dot" style="background:#bdbdbd"></span>Pendiente</td><td>${pen.length}</td><td>${T(W(pen))}</td><td>${P(W(pen),totW)}</td><td>${act('pen','Pendiente')}</td></tr>`;
-    filas+=`<tr class="tot"><td>Total montado${estr==='all'?'':' ('+NOM_E[estr]+')'}</td><td>${mont.length}/${base.length}</td><td>${T(mW)}/${T(totW)}</td><td>${P(mW,totW)}</td><td><span class="act"><a data-a="todo">todo</a><a data-a="sel" data-k="mont" data-n="Montado">sel</a></span></td></tr>`;
+    filas+=`<tr class="tot"><td>Total montado${estr==='all'?'':' ('+NOM_E[estr]+')'}</td><td>${mont.length}/${base.length}</td><td>${T(mW)}/${T(totW)}</td><td>${P(mW,totW)}</td><td><span class="act"><a data-a="todo" title="Ver todo el modelo">${ICO.todo}</a><a data-a="sel" data-k="mont" data-n="Montado" title="Seleccionar todo lo montado">${ICO.sel}</a></span></td></tr>`;
     const pc=totW>0?100*mW/totW:0,enInv=new Set(inv.map(a=>a.guid));
     const fuera=Object.keys(state).filter(g=>state[g].estado==='montado'&&!enInv.has(g)).length;
     barra=`<div class="bar"><span style="width:${Math.min(pc,100).toFixed(1)}%"></span></div><div class="nota">Avance${estr==='all'?'':' estructura '+NOM_E[estr]} por peso: <b>${pc.toFixed(1)} %</b> · por cantidad: <b>${P(mont.length,base.length)}</b>${fuera?` · ${fuera} montado(s) guardado(s) no están en los modelos cargados`:''}</div>`;
@@ -383,6 +396,7 @@ async function guardar(){
   // Sello "guardado": fecha/hora en que el montaje quedó guardado en Trimble
   const t=new Date().toISOString(),nuevo={...state};
   for(const g of pend)if(nuevo[g])nuevo[g]={...nuevo[g],guardado:t,guardado_por:user};
+  Object.values(wc).forEach(a=>{const e=a.guid&&nuevo[a.guid];if(e&&a.w>0&&Math.abs((e.peso_kg||0)-a.w)>0.05)nuevo[a.guid]={...e,peso_kg:a.w,piezas:a.n}});
   try{say('Guardando en Trimble Connect…');await escribirTC(ARCH,snap(nuevo));state=nuevo;pend.clear();localStorage.setItem(key(),JSON.stringify(state));dirty=0;render();say('Guardado en Trimble Connect ('+CARPETA+').')}
   catch(e){render();say('Se guardó en este equipo, pero no en Trimble: '+e.message,1)}
 }
@@ -426,6 +440,8 @@ $('bXls').onclick=async()=>{
       .sort((x,y)=>(fG(x.e)||'').localeCompare(fG(y.e)||'')||String(x.e.marca).localeCompare(String(y.e.marca)));
     if(!filas.length)return mx(`No hay ensambles montados entre ${a} y ${b}.`,1);
     const r1=v=>Math.round((v||0)*10)/10;
+    const wMod={};Object.values(wc).forEach(a=>{if(a.guid)wMod[a.guid]=a.w});
+    filas.forEach(x=>{if(wMod[x.g]!=null)x.e={...x.e,peso_kg:wMod[x.g]}});
     // Hoja 1: detalle
     const det=filas.map(({g,e,dia})=>({'Fecha guardado':dia,'Hora guardado':horaLocal(fG(e)),'Marca':e.marca,'Grupo':grupoDe(e.marca).nom,'Modelo':e.modelo||'','Peso (kg)':r1(e.peso_kg),'Piezas':e.piezas??'','Marcó':e.usuario||'','Guardó':e.guardado_por||e.usuario||'','Marcado el':diaLocal(e.fecha)+' '+horaLocal(e.fecha),'GUID':g}));
     // Hoja 2: resumen por marca
@@ -501,10 +517,13 @@ $('bDiag').onclick=async()=>{
     let t='Ensambles detectados: '+res.length+' | ignorados: '+ign+'\n';
     for(const a of res){
       t+='\n'+a.marca+'\n GUID: '+a.guid+'\n Archivo: '+a.modelo+'\n Piezas hijas: '+a.n+'\n Peso (suma): '+a.w+' kg\n';
-      const kids=await API.viewer.getHierarchyChildren(a.mid,[a.rid],4,true);
-      if(kids&&kids.length){const k=(await props(a.mid,[kids[0].id]))[0]||{};
-        t+=' Primera pieza: '+(k.class||'')+'\n';
-        (k.properties||[]).forEach(ps=>(ps.properties||[]).forEach(q=>{t+='  '+ps.name+'.'+q.name+' = '+q.value+'\n'}));}
+      const kids=await API.viewer.getHierarchyChildren(a.mid,[a.rid],4,true)||[];
+      const kp=await props(a.mid,kids.map(x=>x.id));
+      t+='\n Peso por pieza (clase | nombre | kg | propiedad usada):\n';
+      kp.forEach(k=>{const pi=pesoInfo(k);t+='  '+(k.class||'')+' | '+((k.product&&k.product.name)||'')+' | '+(FAST(k)?'(perno, no suma)':pi.v)+' | '+pi.src+'\n'});
+      const k0=kp.find(k=>!FAST(k)&&!pesoInfo(k).v);
+      if(k0){t+='\n Pieza SIN peso encontrado ('+(k0.class||'')+'). Sus propiedades:\n';
+        (k0.properties||[]).forEach(ps=>(ps.properties||[]).forEach(q=>{t+='  '+ps.name+'.'+q.name+' = '+q.value+'\n'}));}
       break;
     }
     const e0=Object.entries(state)[0];
