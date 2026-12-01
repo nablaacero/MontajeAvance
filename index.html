@@ -30,7 +30,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 .bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
 .nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v2.1</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v2.2</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -43,6 +43,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 </section>
 <section>
  <h2>ESTADO REGISTRADO</h2>
+ <div id="ultAct" style="font-size:12px;color:#1c2b3f;background:#f3f6fa;border-left:3px solid #e8792b;border-radius:3px;padding:6px 8px;margin:0 0 8px">Leyendo última actualización…</div>
  <table><tr><th>Grupo</th><th>Ens.</th><th>Ton</th><th>%</th><th></th></tr><tbody id="res"></tbody></table>
  <div id="avance"></div>
  <div class="row"><button class="btn" id="bInv">Actualizar avance</button></div>
@@ -198,7 +199,25 @@ async function leerTexto(nombre){
   if(!r.ok)throw new Error('No se pudo descargar '+a.name+' ('+r.status+').');
   return r.text();
 }
-async function leerTC(){const t=await leerTexto(ARCH);return t?(JSON.parse(t).ensambles||{}):null}
+// Lee avance_actual.json y guarda la fecha/usuario de su última actualización
+let meta=null; // {actualizado, por} | {nuevo:true} | {error}
+async function leerTC(){
+  try{const t=await leerTexto(ARCH);
+    if(!t){meta={nuevo:true};pintaMeta();return null}
+    const j=JSON.parse(t);meta={actualizado:j.actualizado||'',por:j.actualizado_por||''};pintaMeta();return j.ensambles||{};
+  }catch(e){if(!meta||!meta.actualizado)meta={error:e.message};pintaMeta();throw e}
+}
+const hace=iso=>{const m=(Date.now()-new Date(iso))/6e4;if(!isFinite(m))return '';if(m<1)return 'hace un momento';if(m<60)return `hace ${Math.round(m)} min`;
+  const hh=m/60;if(hh<24)return `hace ${Math.round(hh)} h`;const d=Math.round(hh/24);return d===1?'hace 1 día':`hace ${d} días`};
+const fmtFecha=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString('es-GT',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})};
+function pintaMeta(){
+  const el=$('ultAct');if(!el)return;
+  if(!meta){el.innerHTML='Leyendo última actualización…';return}
+  if(meta.nuevo){el.innerHTML='Aún no hay avance guardado en <b>'+CARPETA+'</b>.';return}
+  if(meta.error){el.innerHTML='<span class="warn">No se pudo leer la fecha de actualización.</span>';return}
+  el.innerHTML=`🕒 Última actualización: <b>${fmtFecha(meta.actualizado)}</b> (${hace(meta.actualizado)})${meta.por?' · '+meta.por:''}`;
+}
+setInterval(pintaMeta,60000); // refresca el «hace X min»
 async function tcPost(ruta,body){
   const r=await fetch(baseTC+ruta,{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:JSON.stringify(body||{})});
   return {s:r.status,t:await r.text()};
@@ -427,7 +446,7 @@ async function guardar(){
   const t=new Date().toISOString(),nuevo={...state};
   for(const g of pend)if(nuevo[g])nuevo[g]={...nuevo[g],guardado:t,guardado_por:user};
   Object.values(wc).forEach(a=>{const e=a.guid&&nuevo[a.guid];if(e&&a.w>0&&Math.abs((e.peso_kg||0)-a.w)>0.05)nuevo[a.guid]={...e,peso_kg:a.w,piezas:a.n}});
-  try{say('Guardando en Trimble Connect…');await escribirTC(ARCH,snap(nuevo));state=nuevo;pend.clear();localStorage.setItem(key(),JSON.stringify(state));dirty=0;render();say('Guardado en Trimble Connect ('+CARPETA+').')}
+  try{say('Guardando en Trimble Connect…');await escribirTC(ARCH,snap(nuevo));meta={actualizado:new Date().toISOString(),por:user};pintaMeta();state=nuevo;pend.clear();localStorage.setItem(key(),JSON.stringify(state));dirty=0;render();say('Guardado en Trimble Connect ('+CARPETA+').')}
   catch(e){render();say('Se guardó en este equipo, pero no en Trimble: '+e.message,1)}
 }
 const snap=(s=state)=>JSON.stringify({proyecto:proy,num_proyecto:(String(proy).match(/^\s*(\d{3,5})/)||[])[1]||'',actualizado:new Date().toISOString(),actualizado_por:user,total_ensambles:Object.keys(s).length,total_peso_kg:Math.round(Object.values(s).reduce((t,e)=>t+(e.peso_kg||0),0)*10)/10,ensambles:s},null,1);
@@ -508,7 +527,7 @@ $('bXls').onclick=async()=>{
     R.getRow(1).height=26;R.getRow(2).height=20;R.getRow(3).height=20;
     R.mergeCells('D1:I1');R.getCell('D1').value='AVANCE DE MONTAJE';R.getCell('D1').font={bold:true,size:18,color:{argb:AZ}};
     R.mergeCells('D2:I2');R.getCell('D2').value=proy;R.getCell('D2').font={bold:true,size:12,color:{argb:NA}};
-    R.mergeCells('D3:I3');R.getCell('D3').value=`NABLA Acero · Generado ${new Date().toLocaleString('es-GT')} por ${user}`;R.getCell('D3').font={size:9,color:{argb:GR}};
+    R.mergeCells('D3:I3');R.getCell('D3').value=`NABLA Acero · Generado ${fmtFecha(new Date().toISOString())} por ${user}`+(meta&&meta.actualizado?` · Avance actualizado ${fmtFecha(meta.actualizado)}${meta.por?' por '+meta.por:''}`:'');R.getCell('D3').font={size:9,color:{argb:GR}};
     for(let c=1;c<=9;c++)R.getCell(4,c).border={bottom:{style:'medium',color:{argb:NA}}};
     // KPIs
     const totW=filas.reduce((t,x)=>t+x.w,0),fechas=[...new Set(filas.map(x=>x.dia))].sort();
