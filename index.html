@@ -36,6 +36,8 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
  <label>PIEZAS A MOSTRAR</label>
  <div class="seg" id="modo"><button data-m="all" class="on">Todas</button><button data-m="con">Con estado</button><button data-m="sin">Sin estado</button></div>
+ <label>ESTRUCTURA</label>
+ <div class="seg" id="estr"><button data-s="all" class="on">Toda</button><button data-s="pri">Principal</button><button data-s="sec">Secundaria</button></div>
  <div class="row"><button class="btn pri" id="bCol">Colorear avance</button><button class="btn" id="bQuit">Quitar colores</button></div>
  <div id="msg">Carga el modelo y presiona «Colorear avance».</div>
 </section>
@@ -71,8 +73,12 @@ const GRUPOS=[
   {k:'rojo',nom:'TS',re:/^TS/i,rgb:{r:211,g:47,b:47,a:255},hex:'#d32f2f'},
   {k:'verde',nom:'Resto',re:/^/,rgb:{r:46,g:158,b:79,a:255},hex:'#2e9e4f'}
 ];
+// Estructura principal / secundaria según prefijo de marca (editar la lista si cambia el criterio)
+const PRINCIPAL=/^(CL|VT|CT|CF|BC|TS)/i;
+const tipoDe=m=>PRINCIPAL.test(String(m||'').trim())?'pri':'sec';
+const NOM_E={all:'toda',pri:'principal',sec:'secundaria'};
 const grupoDe=m=>GRUPOS.find(g=>g.re.test(String(m||'').trim()));
-let API,state={},sel=[],modo='all',rol='marcar',dirty=0,user='desconocido',proy='proyecto',names={},wc={},tok=null,esperaTok=null,baseTC=null,carpetaId=null,pid=null,info=null,cargado=false,isolado=false,puedeMarcar=true,avisoRol='',pend=new Set(),inv=null,invBusy=false,listas={};
+let API,state={},sel=[],modo='all',rol='marcar',dirty=0,user='desconocido',proy='proyecto',names={},wc={},tok=null,esperaTok=null,baseTC=null,carpetaId=null,pid=null,info=null,cargado=false,isolado=false,puedeMarcar=true,avisoRol='',pend=new Set(),inv=null,invBusy=false,listas={},estr='all',pintado=false;
 const CARPETA='5_FAB/5.5_DB_REGISTROS',ARCH='avance_actual.json';
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const say=(t,w)=>{$('msg').textContent=t;$('msg').className=w?'warn':''};
@@ -237,24 +243,25 @@ function render(){
   const T=v=>(v/1000).toFixed(1),P=(a,b)=>b>0?(100*a/b).toFixed(1)+'%':'—',W=l=>l.reduce((t,a)=>t+(a.w||0),0);
   const act=(k,n)=>`<span class="act"><a data-a="ver" data-k="${k}" data-n="${n}">ver</a><a data-a="sel" data-k="${k}" data-n="${n}">sel</a></span>`;
   let filas='',barra='';listas={};
-  if(inv&&inv.length){
+  const base=inv?inv.filter(a=>estr==='all'||tipoDe(a.marca)===estr):null;
+  if(base&&base.length){
     const r={},pen=[];GRUPOS.forEach(g=>r[g.k]={m:[],t:[]});
-    for(const a of inv){const g=r[grupoDe(a.marca).k];g.t.push(a);(state[a.guid]&&state[a.guid].estado==='montado'?g.m:pen).push(a)}
-    const mont=GRUPOS.flatMap(g=>r[g.k].m),totW=W(inv),mW=W(mont);
+    for(const a of base){const g=r[grupoDe(a.marca).k];g.t.push(a);(state[a.guid]&&state[a.guid].estado==='montado'?g.m:pen).push(a)}
+    const mont=GRUPOS.flatMap(g=>r[g.k].m),totW=W(base),mW=W(mont);
     filas=GRUPOS.map(g=>{const x=r[g.k];listas[g.k]=x.m;
       return `<tr><td><span class="dot" style="background:${g.hex}"></span>${g.nom}</td><td>${x.m.length}/${x.t.length}</td><td>${T(W(x.m))}/${T(W(x.t))}</td><td>${P(W(x.m),W(x.t))}</td><td>${act(g.k,g.nom)}</td></tr>`}).join('');
     listas.pen=pen;listas.mont=mont;
     filas+=`<tr><td><span class="dot" style="background:#bdbdbd"></span>Pendiente</td><td>${pen.length}</td><td>${T(W(pen))}</td><td>${P(W(pen),totW)}</td><td>${act('pen','Pendiente')}</td></tr>`;
-    filas+=`<tr class="tot"><td>Total montado</td><td>${mont.length}/${inv.length}</td><td>${T(mW)}/${T(totW)}</td><td>${P(mW,totW)}</td><td><span class="act"><a data-a="todo">todo</a><a data-a="sel" data-k="mont" data-n="Montado">sel</a></span></td></tr>`;
+    filas+=`<tr class="tot"><td>Total montado${estr==='all'?'':' ('+NOM_E[estr]+')'}</td><td>${mont.length}/${base.length}</td><td>${T(mW)}/${T(totW)}</td><td>${P(mW,totW)}</td><td><span class="act"><a data-a="todo">todo</a><a data-a="sel" data-k="mont" data-n="Montado">sel</a></span></td></tr>`;
     const pc=totW>0?100*mW/totW:0,enInv=new Set(inv.map(a=>a.guid));
     const fuera=Object.keys(state).filter(g=>state[g].estado==='montado'&&!enInv.has(g)).length;
-    barra=`<div class="bar"><span style="width:${Math.min(pc,100).toFixed(1)}%"></span></div><div class="nota">Avance por peso: <b>${pc.toFixed(1)} %</b> · por cantidad: <b>${P(mont.length,inv.length)}</b>${fuera?` · ${fuera} montado(s) guardado(s) no están en los modelos cargados`:''}</div>`;
+    barra=`<div class="bar"><span style="width:${Math.min(pc,100).toFixed(1)}%"></span></div><div class="nota">Avance${estr==='all'?'':' estructura '+NOM_E[estr]} por peso: <b>${pc.toFixed(1)} %</b> · por cantidad: <b>${P(mont.length,base.length)}</b>${fuera?` · ${fuera} montado(s) guardado(s) no están en los modelos cargados`:''}</div>`;
   }else{
     const acc={},tot=[0,0];GRUPOS.forEach(g=>acc[g.k]=[0,0]);
     for(const g in state){const e=state[g];if(e.estado!=='montado')continue;const a=acc[grupoDe(e.marca).k];a[0]++;a[1]+=e.peso_kg||0;tot[0]++;tot[1]+=e.peso_kg||0}
     filas=GRUPOS.map(g=>`<tr><td><span class="dot" style="background:${g.hex}"></span>${g.nom}</td><td>${acc[g.k][0]}</td><td>${T(acc[g.k][1])}</td><td>—</td><td></td></tr>`).join('')
       +`<tr class="tot"><td>Total montado</td><td>${tot[0]}</td><td>${T(tot[1])}</td><td>—</td><td></td></tr>`;
-    barra=`<div class="nota">${invBusy?'Calculando pendiente y % de avance…':(inv?'No se encontraron ensambles en los modelos cargados. Carga el modelo y presiona «Actualizar avance».':'Presiona «Actualizar avance» para ver lo pendiente y el %.')}</div>`;
+    barra=`<div class="nota">${inv&&inv.length&&!base.length?'No hay ensambles de estructura '+NOM_E[estr]+' en los modelos cargados.':invBusy?'Calculando pendiente y % de avance…':(inv?'No se encontraron ensambles en los modelos cargados. Carga el modelo y presiona «Actualizar avance».':'Presiona «Actualizar avance» para ver lo pendiente y el %.')}</div>`;
   }
   $('res').innerHTML=filas;$('avance').innerHTML=barra;
   $('bSave').disabled=!dirty||rol!=='marcar';$('bSave').textContent=dirty?`Guardar (${dirty} cambios)`:'Guardar';
@@ -360,6 +367,7 @@ async function paint(){
   }
   const todos=GRUPOS.flatMap(x=>grp[x.k]);
   if(modo==='con')await aislar(todos);
+  await aplicarEstr();pintado=true;
   return falta;
 }
 function aplicarRol(){
@@ -387,7 +395,7 @@ $('modoSel').onchange=async()=>{
   try{say('Aplicando colores…');const f=await paint();say(f?`${f} ensamble(s) guardados no se encontraron en el visor.`:(rol==='marcar'?'Modo marcado: selecciona piezas y asigna estado.':'Modo visualización: solo lectura.'))}catch(e){say(e.message,1)}
 };
 $('bCol').onclick=async()=>{try{say('Coloreando…');if(!dirty){try{const e=await leerTC();if(e){state=e;render()}}catch(x){}}if(!inv||!inv.length)await calcInv();const f=await paint();say(f?`Coloreado. ${f} ensamble(s) guardados no están cargados en el visor.`:'Avance coloreado.')}catch(e){say(e.message,1)}};
-$('bQuit').onclick=async()=>{try{if(isolado)await mostrarTodo();await API.viewer.setObjectState(undefined,{color:'reset',visible:'reset'});say('Colores restablecidos.')}catch(e){say(e.message,1)}};
+$('bQuit').onclick=async()=>{try{if(isolado)await mostrarTodo();await API.viewer.setObjectState(undefined,{color:'reset',visible:'reset'});pintado=false;await aplicarEstr();say('Colores restablecidos.')}catch(e){say(e.message,1)}};
 $('modo').onclick=async e=>{
   if(!e.target.dataset.m)return;modo=e.target.dataset.m;
   [...$('modo').children].forEach(b=>b.classList.toggle('on',b===e.target));
@@ -440,6 +448,23 @@ $('bXls').onclick=async()=>{
     mx(`Exportados ${filas.length} ensambles (${(totW/1000).toFixed(2)} t) del ${a} al ${b}.`);
   }catch(e){mx('Error al exportar: '+e.message,1)}
 };
+async function aplicarEstr(){
+  if(estr==='all')return;
+  if(!inv||!inv.length)await calcInv();
+  const ocultar=(inv||[]).filter(a=>tipoDe(a.marca)!==estr);
+  if(ocultar.length)await API.viewer.setObjectState(selOf(ocultar),{visible:false});
+}
+$('estr').onclick=async e=>{
+  const s=e.target.dataset.s;if(!s)return;estr=s;
+  [...$('estr').children].forEach(b=>b.classList.toggle('on',b===e.target));
+  try{
+    say('Aplicando filtro de estructura…');
+    if(pintado)await paint();
+    else{if(isolado)await mostrarTodo();await API.viewer.setObjectState(undefined,{visible:'reset'});await aplicarEstr()}
+    render();
+    say(estr==='all'?'Mostrando toda la estructura.':`Vista previa: estructura ${NOM_E[estr]} (${(inv||[]).filter(a=>tipoDe(a.marca)===estr).length} ensambles).`);
+  }catch(x){say(x.message,1)}
+};
 $('bInv').onclick=()=>{inv=null;calcInv()};
 $('res').onclick=async e=>{
   const b=e.target.closest('[data-a]');if(!b)return;
@@ -448,7 +473,7 @@ $('res').onclick=async e=>{
     const l=listas[b.dataset.k]||[],n=b.dataset.n;
     if(!l.length)return say('No hay ensambles en «'+n+'».',1);
     if(b.dataset.a==='ver'){
-      say('Mostrando «'+n+'»…');const m=modo;modo='all';await paint();modo=m;await aislar(l);
+      say('Mostrando «'+n+'»…');const m=modo;modo='all';await paint();modo=m;await aislar(l);await aplicarEstr();
       say(`Mostrando ${l.length} ensamble(s) de «${n}». Usa «todo» para ver el modelo completo.`);
     }else{
       await API.viewer.setSelection(selOf(l.map(a=>({mid:a.mid,rid:a.rid}))),'set');
