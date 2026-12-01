@@ -30,7 +30,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 .bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
 .nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v2.0</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v2.1</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -60,6 +60,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
  <div id="msgX" style="font-size:12px;color:#5a6a7e;margin-top:6px">Exporta todo lo montado: resumen con logo, tablas por día / estructura / tipo, gráficas y detalle listo para tabla dinámica.</div>
 </section>
 <section><h2>DIAGNÓSTICO</h2><div class="row" style="margin-top:0"><button class="btn" id="bDiag">Datos de la selección</button><button class="btn" id="bPerm">Probar permisos</button></div>
+<div class="row"><button class="btn" id="bLimp">Quitar registros de otros proyectos</button></div>
 <pre id="diag" style="white-space:pre-wrap;font-size:11px;max-height:280px;overflow:auto;margin:8px 0 0"></pre></section>
 <script>
 const $=id=>document.getElementById(id);
@@ -630,6 +631,22 @@ $('res').onclick=async e=>{
       say(`${l.length} ensamble(s) de «${n}» seleccionados.`);
     }
   }catch(x){say(x.message,1)}
+};
+// Quitar del avance los registros cuyo modelo no es de este proyecto (p. ej. JSON copiado de otro proyecto)
+let limpPend=null;
+$('bLimp').onclick=()=>{
+  if(!puedeMarcar||rol!=='marcar')return say('Cambia a «Marcado de avance» (con permiso de escritura) para limpiar y guardar.',1);
+  const num=(String(proy).match(/^\s*(\d{3,5})/)||[])[1];
+  if(!num)return say('No pude leer el número del proyecto en «'+proy+'».',1);
+  const otros=Object.keys(state).filter(g=>{const m=String(state[g].modelo||'').trim();return m&&!m.startsWith(num)});
+  if(!otros.length){limpPend=null;return say('No hay registros de otros proyectos (todos los modelos empiezan con '+num+').')}
+  const mods={};otros.forEach(g=>{const m=state[g].modelo;mods[m]=(mods[m]||0)+1});
+  const lista=Object.entries(mods).map(([m,n])=>`${m} (${n})`).join(', ');
+  if(!limpPend||Date.now()-limpPend>15000){limpPend=Date.now();$('bLimp').textContent='Confirmar: quitar '+otros.length+' registro(s)';
+    return say(`Se quitarán ${otros.length} registro(s) que no son del proyecto ${num}: ${lista}. Presiona otra vez el botón para confirmar.`,1)}
+  limpPend=null;$('bLimp').textContent='Quitar registros de otros proyectos';
+  otros.forEach(g=>{delete state[g];pend.delete(g)});dirty+=otros.length;render();
+  say(`Se quitaron ${otros.length} registro(s) de ${lista}. Presiona «Guardar» para aplicarlo en Trimble Connect.`);
 };
 $('bPerm').onclick=async()=>{
   const out=$('diag');out.textContent='Consultando permisos…';
