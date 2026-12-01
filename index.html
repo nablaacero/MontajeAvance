@@ -25,7 +25,7 @@ td{padding:5px 0;text-align:right}th:first-child,td:first-child{text-align:left}
 #msg{font-size:12px;color:#5a6a7e;margin-top:8px}.warn{color:#b3361b!important}
 a.lnk{color:#16345f;font-size:12px;cursor:pointer;text-decoration:underline;margin-right:12px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.0</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.1</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -36,7 +36,7 @@ a.lnk{color:#16345f;font-size:12px;cursor:pointer;text-decoration:underline;marg
 </section>
 <section>
  <h2>ESTADO REGISTRADO</h2>
- <table><tr><th>Etapa</th><th>Ens.</th><th>Ton</th></tr><tbody id="res"></tbody></table>
+ <table><tr><th>Montado</th><th>Ens.</th><th>Ton</th></tr><tbody id="res"></tbody></table>
  <div style="font-size:12px;color:#5a6a7e;margin-top:6px">Todo lo que no tiene estado se muestra en gris.</div>
 </section>
 <section>
@@ -51,6 +51,13 @@ a.lnk{color:#16345f;font-size:12px;cursor:pointer;text-decoration:underline;marg
 const $=id=>document.getElementById(id);
 const RGB={montado:{r:46,g:158,b:79,a:255},proceso:{r:242,g:140,b:40,a:255},gris:{r:189,g:189,b:189,a:255}};
 const HEX={montado:'#2e9e4f',proceso:'#f28c28'},NOM={montado:'Montado',proceso:'En proceso'};
+// Color de lo montado según el prefijo de la marca
+const GRUPOS=[
+  {k:'amarillo',nom:'CT · CF · BC',re:/^(CT|CF|BC)/i,rgb:{r:242,g:201,b:30,a:255},hex:'#f2c91e'},
+  {k:'rojo',nom:'TS',re:/^TS/i,rgb:{r:211,g:47,b:47,a:255},hex:'#d32f2f'},
+  {k:'verde',nom:'Resto',re:/^/,rgb:{r:46,g:158,b:79,a:255},hex:'#2e9e4f'}
+];
+const grupoDe=m=>GRUPOS.find(g=>g.re.test(String(m||'').trim()));
 let API,state={},sel=[],modo='all',rol='marcar',dirty=0,user='desconocido',proy='proyecto',names={},wc={},tok=null,esperaTok=null,baseTC=null,carpetaId=null,pid=null,info=null,cargado=false,isolado=false,puedeMarcar=true,avisoRol='';
 const CARPETA='5_FAB/5.5_DB_REGISTROS',ARCH='avance_actual.json';
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -212,9 +219,10 @@ async function readSel(){
 }
 
 function render(){
-  const acc={montado:[0,0]};
-  for(const g in state){const e=state[g];if(acc[e.estado]){acc[e.estado][0]++;acc[e.estado][1]+=e.peso_kg||0}}
-  $('res').innerHTML=['montado'].map(k=>`<tr><td><span class="dot" style="background:${HEX[k]}"></span>${NOM[k]}</td><td>${acc[k][0]}</td><td>${(acc[k][1]/1000).toFixed(1)}</td></tr>`).join('');
+  const acc={},tot=[0,0];GRUPOS.forEach(g=>acc[g.k]=[0,0]);
+  for(const g in state){const e=state[g];if(e.estado!=='montado')continue;const a=acc[grupoDe(e.marca).k];a[0]++;a[1]+=e.peso_kg||0;tot[0]++;tot[1]+=e.peso_kg||0}
+  $('res').innerHTML=GRUPOS.map(g=>`<tr><td><span class="dot" style="background:${g.hex}"></span>${g.nom}</td><td>${acc[g.k][0]}</td><td>${(acc[g.k][1]/1000).toFixed(1)}</td></tr>`).join('')
+    +`<tr style="font-weight:600;border-top:1px solid #c6ced8"><td>Total montado</td><td>${tot[0]}</td><td>${(tot[1]/1000).toFixed(1)}</td></tr>`;
   $('bSave').disabled=!dirty||rol!=='marcar';$('bSave').textContent=dirty?`Guardar (${dirty} cambios)`:'Guardar';
 }
 
@@ -229,7 +237,8 @@ async function marcar(est){
       else if(state[a.guid]&&state[a.guid].estado==='montado')ya.push(a);
       else{state[a.guid]={guid:a.guid,marca:a.marca,modelo:a.modelo,peso_kg:a.w,piezas:a.n,estado:'montado',usuario:user,fecha:f};dirty++}
     }
-    await API.viewer.setObjectState(selOf(sel),{color:est==='none'?RGB.gris:RGB.montado});
+    if(est==='none')await API.viewer.setObjectState(selOf(sel),{color:RGB.gris});
+    else for(const g of GRUPOS){const l=sel.filter(a=>grupoDe(a.marca)===g);if(l.length)await API.viewer.setObjectState(selOf(l),{color:g.rgb})}
     render();readSel();
     const nuevos=sel.length-ya.length;
     if(est==='none')say(`${sel.length} ensamble(s) sin estado. Recuerda guardar.`);
@@ -243,11 +252,13 @@ async function paint(){
   if(isolado)await mostrarTodo();
   await API.viewer.setObjectState(undefined,{color:'reset',visible:'reset'});
   await API.viewer.setObjectState(undefined,{color:RGB.gris});
-  const pm={},grp={montado:[]},known={};let falta=0;
+  const pm={},grp={},known={};let falta=0;
+  GRUPOS.forEach(x=>grp[x.k]=[]);
+  const gk=g=>grupoDe(state[g].marca).k;
   Object.values(wc).forEach(a=>known[a.guid]=a);
   for(const g in state){
-    const e=state[g];if(!grp[e.estado])continue;
-    if(known[g]){grp[e.estado].push(known[g]);continue}
+    const e=state[g];if(e.estado!=='montado')continue;
+    if(known[g]){grp[gk(g)].push(known[g]);continue}
     const mid=byName[e.modelo];if(!mid){falta++;continue}(pm[mid]=pm[mid]||[]).push(g);
   }
   for(const mid in pm){
@@ -255,18 +266,19 @@ async function paint(){
     ids=(ids||[]).map(x=>Array.isArray(x)?x[0]:(x&&typeof x==='object'?(x.id??x.runtimeId):x));
     for(let i=0;i<pm[mid].length;i++){
       const g=pm[mid][i],r=ids[i];
-      if(Number.isInteger(r)&&r>=0){let k=[];try{k=((await API.viewer.getHierarchyChildren(mid,[r],4,true))||[]).map(x=>x.id)}catch(e){}grp[state[g].estado].push({mid,rid:r,ids:[r,...k]})}
+      if(Number.isInteger(r)&&r>=0){let k=[];try{k=((await API.viewer.getHierarchyChildren(mid,[r],4,true))||[]).map(x=>x.id)}catch(e){}grp[gk(g)].push({mid,rid:r,ids:[r,...k]})}
       else falta++;
     }
   }
-  for(const est in grp)if(grp[est].length){
-    const st={color:RGB[est]};if(modo==='sin')st.visible=false;
-    await API.viewer.setObjectState(selOf(grp[est]),st);
+  for(const x of GRUPOS)if(grp[x.k].length){
+    const st={color:x.rgb};if(modo==='sin')st.visible=false;
+    await API.viewer.setObjectState(selOf(grp[x.k]),st);
   }
+  const todos=GRUPOS.flatMap(x=>grp[x.k]);
   if(modo==='con'){
-    if(!grp.montado.length)await API.viewer.setObjectState(undefined,{visible:false});
+    if(!todos.length)await API.viewer.setObjectState(undefined,{visible:false});
     else{
-      const sl=selOf(grp.montado).modelObjectIds;let ok=false;
+      const sl=selOf(todos).modelObjectIds;let ok=false;
       try{ok=await API.viewer.isolateEntities(sl.map(g=>({modelId:g.modelId,entityIds:g.objectRuntimeIds})))}catch(e){ok=false}
       if(ok===false){
         const ver={};sl.forEach(g=>g.objectRuntimeIds.forEach(id=>ver[g.modelId+':'+id]=1));
