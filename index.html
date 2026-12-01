@@ -30,7 +30,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 .bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
 .nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.3</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.4</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -74,7 +74,8 @@ const GRUPOS=[
   {k:'verde',nom:'Resto',re:/^/,rgb:{r:46,g:158,b:79,a:255},hex:'#2e9e4f'}
 ];
 // Estructura principal / secundaria según prefijo de marca (editar la lista si cambia el criterio)
-const PRINCIPAL=/^(CL|VT|CT|CF|BC|TS)/i;
+// Principal = CL, VT, JC, VS, VP · Secundaria = el resto
+const PRINCIPAL=/^(CL|VT|JC|VS|VP)/i;
 const tipoDe=m=>PRINCIPAL.test(String(m||'').trim())?'pri':'sec';
 // Tabla de roles (RolesMAY26-BASE): Pesado = principal ('pri'), Herrería = secundaria ('sec')
 const ROLES={"alma cartela columna":"pri","alma cartela viga":"pri","curved beam":"pri","bottom landing":"sec","member of bracing, type 1":"pri","member of bracing, type 2":"pri","break frame":"pri","bridging":"sec","cage leg":"sec","cambered beam":"pri","canopy":"sec","cantilever":"pri","cladding purlin":"sec","cladding truss purlin":"sec","cladding flashing":"sec","cold rolled":"sec","cold rolled accessory":"sec","cold rolled c rail":"sec","cold rolled c section":"sec","cold rolled diagonal tie":"sec","cold rolled eaves beam bracket":"sec","cold rolled floor beam":"sec","cold rolled floor beam clip":"sec","cold rolled purlin clip":"sec","cold rolled stay":"sec","cold rolled strut":"sec","cold rolled tie":"sec","column":"pri","columna armada":"pri","compression pipe":"pri","corner column":"pri","counter step":"sec","cranked rafter":"pri","diagonal brace":"pri","door post":"sec","cold rolled eaves beam":"sec","eaves beam bracket - clip":"sec","eaves tie":"sec","elbow":"sec","fascia":"sec","filler":"pri","flange column":"pri","flange girder":"pri","flange rafter":"pri","flange angle":"pri","flange t":"pri","flat bracing":"sec","frame":"pri","lower flange lattice work":"sec","upper flange lattice work":"sec","gable post":"pri","girder":"pri","grabrail":"sec","grate (obsolete)":"sec","grate step":"sec","grating":"sec","hand rail":"sec","haunch beam":"pri","head member":"sec","hip rafter":"pri","beam":"pri","horizontal brace":"pri","horizontal girt":"sec","horizontal bracing":"pri","handrail part":"sec","handrail top":"sec","handrail mid":"sec","handrail post":"sec","joist girder":"pri","joist bottom chord":"pri","joist diagonal bar":"pri","joist seat":"pri","joist top chord":"pri","joist vertical bar":"pri","kick plate":"sec","krupp purlin":"sec","lacing":"sec","lacing diagonal":"sec","lacing left":"sec","lacing middle":"sec","lacing right":"sec","lacing set-out bottom":"sec","lacing set-out top":"sec","lacing vertical":"sec","ladder hoop":"sec","ladder post":"sec","ladder rung":"sec","ladder stile":"sec","ladder strap":"sec","ladder support":"sec","ladderbrace":"sec","ladderconnection":"sec","ladderprofile":"sec","ladderstep":"sec","ladder band":"sec","railing end":"sec","railing kneerail":"sec","railing kneerail last":"sec","railing post":"sec","railing post last":"sec","landingrail":"sec","landingrail last":"sec","mechanical base":"sec","monitor":"sec","parte recta columna":"pri","parte recta viga":"pri","patin columna":"pri","patin viga":"pri","platedbeam-web":"pri","platform t":"pri","portal brace":"pri","purlin":"pri","rafter":"pri","rail":"sec","railing baseplate landing":"sec","railing baseplate stair":"sec","railing elbow landing":"sec","railing elbow stair":"sec","railing end landing":"sec","railing end stair":"sec","railing handrail landing":"sec","railing handrail stair":"sec","railing kickprofile landing":"sec","railing kickprofile stair":"sec","railing kneerail landing":"sec","railing kneerail stair":"sec","railing picket landing":"sec","railing picket stair":"sec","railing pipe connection":"sec","railing post landing":"sec","railing post stair":"sec","raker":"pri","ridge vent":"sec","roof purlin":"sec","roof truss purlin":"sec","roof bracing":"pri","roof opening main":"sec","roof opening secondary":"sec","cold rolled side rail":"sec","cold rolled sleeve":"sec","spandrel beam":"pri","special rods":"sec","stay":"sec","step":"sec","step frame":"sec","step connection tube":"sec","stringer":"sec","stringer horizontal":"sec","stringer vertical":"sec","support":"pri","tapered beam":"pri","tension rod":"sec","through bracing":"pri","tie beam":"pri","top landing":"sec","traverse":"pri","truss":"pri","truss purlin":"sec","truss rail":"sec","truss chord":"pri","truss bottom chord":"pri","truss diagonal element":"pri","truss top chord":"pri","truss vertical element":"pri","tube bracing":"pri","turnbuckle":"sec","typical lacing":"sec","vertical bracing":"pri","viga armada":"pri","viga de entrepiso":"pri","web column":"pri","web girder":"pri","web rafter":"pri","web brace":"pri","turnbuckle bracing":"sec","wind bracing":"sec","zed-purlin":"sec","base equipos":"sec","louver":"sec","joist chord":"pri","joist diagonal":"pri","furniture":"sec","skylights":"sec","catwalk":"sec","lifeline":"sec"};
@@ -93,7 +94,7 @@ function rolEnsamble(aP,kP){
   for(const k of kP.filter(x=>x&&!FAST(x)).sort((x,y)=>pesoDe(y)-pesoDe(x))){const q=rolDe(k);if(q)return q}
   return null;
 }
-const tipoA=a=>a.tipo||tipoDe(a.marca); // por rol; si no hay rol, por prefijo
+const tipoA=a=>tipoDe(a.marca); // principal/secundaria por prefijo de marca (el rol queda solo informativo)
 const NOM_E={all:'toda',pri:'principal',sec:'secundaria'};
 const grupoDe=m=>GRUPOS.find(g=>g.re.test(String(m||'').trim()));
 let API,state={},sel=[],modo='all',rol='marcar',dirty=0,user='desconocido',proy='proyecto',names={},wc={},tok=null,esperaTok=null,baseTC=null,carpetaId=null,pid=null,info=null,cargado=false,isolado=false,puedeMarcar=true,avisoRol='',pend=new Set(),inv=null,invBusy=false,listas={},estr='all',pintado=false;
@@ -249,7 +250,7 @@ async function resolver(){
       const g=(await API.viewer.convertToObjectIds(mid,[rid]))[0];
       let kids=[];try{kids=(await API.viewer.getHierarchyChildren(mid,[rid],4,true))||[]}catch(e){}
       const kp=await props(mid,kids.map(x=>x.id));
-      const w=kp.filter(x=>!FAST(x)).reduce((t,x)=>t+pesoDe(x),0);
+      const w=kp.filter(x=>!FAST(x)&&!ASM(x)).reduce((t,x)=>t+pesoDe(x),0);
       const ro=rolEnsamble(a,kp);
       wc[k]={mid,rid,guid:g,marca:(a.product&&a.product.name)||'',w:Math.round(w*10)/10,n:kids.length,modelo:names[mid]||'',ids:[rid,...kids.map(x=>x.id)],rol:ro?ro.rol:'',tipo:ro?ro.t:null};
     }
@@ -326,7 +327,7 @@ async function calcInv(){
         if(!wc[k]){
           let kids=[];try{kids=(await API.viewer.getHierarchyChildren(mid,[a.id],4,true))||[]}catch(e){}
           const miss=kids.map(x=>x.id).filter(id=>!P[id]);if(miss.length)(await props(mid,miss)).forEach(p=>P[p.id]=p);
-          const w=kids.map(x=>P[x.id]).filter(p=>p&&!FAST(p)).reduce((t,p)=>t+pesoDe(p),0);
+          const w=kids.map(x=>P[x.id]).filter(p=>p&&!FAST(p)&&!ASM(p)).reduce((t,p)=>t+pesoDe(p),0);
           const ro=rolEnsamble(a,kids.map(x=>P[x.id]));
           wc[k]={mid,rid:a.id,guid:guids[j],marca:a.product.name,w:Math.round(w*10)/10,n:kids.length,modelo:names[mid]||'',ids:[a.id,...kids.map(x=>x.id)],rol:ro?ro.rol:'',tipo:ro?ro.t:null};
         }
@@ -334,8 +335,7 @@ async function calcInv(){
       });
     }
     inv=out;invBusy=false;render();
-    const sinRol=out.filter(a=>!a.tipo).length;
-    say(out.length?`Avance calculado: ${out.length} ensambles en los modelos cargados${sinRol?` (${sinRol} sin rol reconocido: se clasifican por prefijo de marca)`:''}.`:'No se encontraron ensambles en los modelos cargados.',!out.length);
+    say(out.length?`Avance calculado: ${out.length} ensambles en los modelos cargados.`:'No se encontraron ensambles en los modelos cargados.',!out.length);
   }catch(e){say('No se pudo calcular el avance: '+e.message,1)}
   finally{invBusy=false;render()}
 }
@@ -500,7 +500,7 @@ $('estr').onclick=async e=>{
     if(pintado)await paint();
     else{if(isolado)await mostrarTodo();await API.viewer.setObjectState(undefined,{visible:'reset'});await aplicarEstr()}
     render();
-    {const l=(inv||[]).filter(a=>tipoA(a)===estr),pr=l.filter(a=>a.tipo).length;say(estr==='all'?'Mostrando toda la estructura.':`Vista previa: estructura ${NOM_E[estr]} (${l.length} ensambles: ${pr} por rol, ${l.length-pr} por prefijo de marca).`)}
+    {const l=(inv||[]).filter(a=>tipoA(a)===estr);say(estr==='all'?'Mostrando toda la estructura.':`Vista previa: estructura ${NOM_E[estr]} (${l.length} ensambles).`)}
   }catch(x){say(x.message,1)}
 };
 $('bInv').onclick=()=>{inv=null;calcInv()};
@@ -543,8 +543,8 @@ $('bDiag').onclick=async()=>{
       const kp=await props(a.mid,kids.map(x=>x.id));
       t+='\n Peso por pieza (clase | nombre | kg | propiedad usada | rol):\n';
       const ro=rolEnsamble((await props(a.mid,[a.rid]))[0],kp);
-      t+=' Rol: '+(ro?ro.rol+' → '+(ro.t==='pri'?'PRINCIPAL (Pesado)':'SECUNDARIA (Herrería)')+'  ['+ro.src+']':'no reconocido → por prefijo: '+NOM_E[tipoDe(a.marca)])+'\n';
-      kp.forEach(k=>{const pi=pesoInfo(k),r=rolDe(k);t+='  '+(k.class||'')+' | '+((k.product&&k.product.name)||'')+' | '+(FAST(k)?'(perno, no suma)':pi.v)+' | '+pi.src+' | rol: '+(r?r.rol:'—')+'\n'});
+      t+=' Estructura (por prefijo): '+NOM_E[tipoDe(a.marca)]+' · Rol (informativo): '+(ro?ro.rol+' = '+(ro.t==='pri'?'Pesado':'Herrería')+'  ['+ro.src+']':'no reconocido')+'\n';
+      kp.forEach(k=>{const pi=pesoInfo(k),r=rolDe(k);t+='  '+(k.class||'')+' | '+((k.product&&k.product.name)||'')+' | '+(FAST(k)?'(perno, no suma)':ASM(k)?'(subensamble, no suma)':pi.v)+' | '+pi.src+' | rol: '+(r?r.rol:'—')+'\n'});
       const k0=kp.find(k=>!FAST(k)&&!pesoInfo(k).v);
       if(k0){t+='\n Pieza SIN peso encontrado ('+(k0.class||'')+'). Sus propiedades:\n';
         (k0.properties||[]).forEach(ps=>(ps.properties||[]).forEach(q=>{t+='  '+ps.name+'.'+q.name+' = '+q.value+'\n'}));}
