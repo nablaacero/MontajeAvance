@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Avance de montaje</title>
 <script src="https://components.connect.trimble.com/trimble-connect-workspace-api/index.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;font:14px/1.4 "Segoe UI",system-ui,sans-serif;color:#1c2b3f;background:#fff}
 header{background:#16345f;color:#fff;padding:12px 14px;border-bottom:3px solid #e8792b}
@@ -30,7 +30,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 .bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
 .nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.4</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.8</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -56,10 +56,8 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 </section>
 <section>
  <h2>EXPORTAR A EXCEL</h2>
- <div class="row" style="margin-top:0"><div style="flex:1"><label>DESDE</label><input type="date" id="fDesde"></div><div style="flex:1"><label>HASTA</label><input type="date" id="fHasta"></div></div>
- <div class="row"><button class="btn" id="bHoy">Hoy</button><button class="btn" id="b7">Últimos 7 días</button><button class="btn" id="bTodo">Todo</button></div>
- <div class="row"><button class="btn g" id="bXls">Exportar Excel</button></div>
- <div id="msgX" style="font-size:12px;color:#5a6a7e;margin-top:6px">Exporta los ensambles montados según la fecha en que se guardaron.</div>
+ <div class="row" style="margin-top:0"><button class="btn g" id="bXls">Exportar Excel</button></div>
+ <div id="msgX" style="font-size:12px;color:#5a6a7e;margin-top:6px">Exporta todo lo montado: resumen con logo, tablas por día / estructura / tipo, gráficas y detalle listo para tabla dinámica.</div>
 </section>
 <section><h2>DIAGNÓSTICO</h2><div class="row" style="margin-top:0"><button class="btn" id="bDiag">Datos de la selección</button><button class="btn" id="bPerm">Probar permisos</button></div>
 <pre id="diag" style="white-space:pre-wrap;font-size:11px;max-height:280px;overflow:auto;margin:8px 0 0"></pre></section>
@@ -74,8 +72,8 @@ const GRUPOS=[
   {k:'verde',nom:'Resto',re:/^/,rgb:{r:46,g:158,b:79,a:255},hex:'#2e9e4f'}
 ];
 // Estructura principal / secundaria según prefijo de marca (editar la lista si cambia el criterio)
-// Principal = CL, VT, JC, VS, VP · Secundaria = el resto
-const PRINCIPAL=/^(CL|VT|JC|VS|VP)/i;
+// Principal = CL, VT, JC, VS, VP, HB · Secundaria = el resto
+const PRINCIPAL=/^(CL|VT|JC|VS|VP|HB)/i;
 const tipoDe=m=>PRINCIPAL.test(String(m||'').trim())?'pri':'sec';
 // Tabla de roles (RolesMAY26-BASE): Pesado = principal ('pri'), Herrería = secundaria ('sec')
 const ROLES={"alma cartela columna":"pri","alma cartela viga":"pri","curved beam":"pri","bottom landing":"sec","member of bracing, type 1":"pri","member of bracing, type 2":"pri","break frame":"pri","bridging":"sec","cage leg":"sec","cambered beam":"pri","canopy":"sec","cantilever":"pri","cladding purlin":"sec","cladding truss purlin":"sec","cladding flashing":"sec","cold rolled":"sec","cold rolled accessory":"sec","cold rolled c rail":"sec","cold rolled c section":"sec","cold rolled diagonal tie":"sec","cold rolled eaves beam bracket":"sec","cold rolled floor beam":"sec","cold rolled floor beam clip":"sec","cold rolled purlin clip":"sec","cold rolled stay":"sec","cold rolled strut":"sec","cold rolled tie":"sec","column":"pri","columna armada":"pri","compression pipe":"pri","corner column":"pri","counter step":"sec","cranked rafter":"pri","diagonal brace":"pri","door post":"sec","cold rolled eaves beam":"sec","eaves beam bracket - clip":"sec","eaves tie":"sec","elbow":"sec","fascia":"sec","filler":"pri","flange column":"pri","flange girder":"pri","flange rafter":"pri","flange angle":"pri","flange t":"pri","flat bracing":"sec","frame":"pri","lower flange lattice work":"sec","upper flange lattice work":"sec","gable post":"pri","girder":"pri","grabrail":"sec","grate (obsolete)":"sec","grate step":"sec","grating":"sec","hand rail":"sec","haunch beam":"pri","head member":"sec","hip rafter":"pri","beam":"pri","horizontal brace":"pri","horizontal girt":"sec","horizontal bracing":"pri","handrail part":"sec","handrail top":"sec","handrail mid":"sec","handrail post":"sec","joist girder":"pri","joist bottom chord":"pri","joist diagonal bar":"pri","joist seat":"pri","joist top chord":"pri","joist vertical bar":"pri","kick plate":"sec","krupp purlin":"sec","lacing":"sec","lacing diagonal":"sec","lacing left":"sec","lacing middle":"sec","lacing right":"sec","lacing set-out bottom":"sec","lacing set-out top":"sec","lacing vertical":"sec","ladder hoop":"sec","ladder post":"sec","ladder rung":"sec","ladder stile":"sec","ladder strap":"sec","ladder support":"sec","ladderbrace":"sec","ladderconnection":"sec","ladderprofile":"sec","ladderstep":"sec","ladder band":"sec","railing end":"sec","railing kneerail":"sec","railing kneerail last":"sec","railing post":"sec","railing post last":"sec","landingrail":"sec","landingrail last":"sec","mechanical base":"sec","monitor":"sec","parte recta columna":"pri","parte recta viga":"pri","patin columna":"pri","patin viga":"pri","platedbeam-web":"pri","platform t":"pri","portal brace":"pri","purlin":"pri","rafter":"pri","rail":"sec","railing baseplate landing":"sec","railing baseplate stair":"sec","railing elbow landing":"sec","railing elbow stair":"sec","railing end landing":"sec","railing end stair":"sec","railing handrail landing":"sec","railing handrail stair":"sec","railing kickprofile landing":"sec","railing kickprofile stair":"sec","railing kneerail landing":"sec","railing kneerail stair":"sec","railing picket landing":"sec","railing picket stair":"sec","railing pipe connection":"sec","railing post landing":"sec","railing post stair":"sec","raker":"pri","ridge vent":"sec","roof purlin":"sec","roof truss purlin":"sec","roof bracing":"pri","roof opening main":"sec","roof opening secondary":"sec","cold rolled side rail":"sec","cold rolled sleeve":"sec","spandrel beam":"pri","special rods":"sec","stay":"sec","step":"sec","step frame":"sec","step connection tube":"sec","stringer":"sec","stringer horizontal":"sec","stringer vertical":"sec","support":"pri","tapered beam":"pri","tension rod":"sec","through bracing":"pri","tie beam":"pri","top landing":"sec","traverse":"pri","truss":"pri","truss purlin":"sec","truss rail":"sec","truss chord":"pri","truss bottom chord":"pri","truss diagonal element":"pri","truss top chord":"pri","truss vertical element":"pri","tube bracing":"pri","turnbuckle":"sec","typical lacing":"sec","vertical bracing":"pri","viga armada":"pri","viga de entrepiso":"pri","web column":"pri","web girder":"pri","web rafter":"pri","web brace":"pri","turnbuckle bracing":"sec","wind bracing":"sec","zed-purlin":"sec","base equipos":"sec","louver":"sec","joist chord":"pri","joist diagonal":"pri","furniture":"sec","skylights":"sec","catwalk":"sec","lifeline":"sec"};
@@ -438,52 +436,134 @@ $('modo').onclick=async e=>{
 };
 document.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>marcar(b.dataset.e));
 $('bSave').onclick=guardar;
-// ---- Exportar a Excel por rango de fechas (fecha local de marcado)
+// ---- Exportar a Excel (ExcelJS): logo, resumen con tablas por fórmula, gráficas y detalle como tabla
 const diaLocal=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleDateString('sv-SE')};
 const horaLocal=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleTimeString('es-GT',{hour:'2-digit',minute:'2-digit',hour12:false})};
 const fG=e=>e.guardado||e.fecha; // fecha de guardado (registros anteriores: fecha de marcado)
-const ponRango=(a,b)=>{$('fDesde').value=a;$('fHasta').value=b};
-const hoyStr=()=>new Date().toLocaleDateString('sv-SE');
-ponRango(hoyStr(),hoyStr());
-$('bHoy').onclick=()=>ponRango(hoyStr(),hoyStr());
-$('b7').onclick=()=>{const d=new Date();d.setDate(d.getDate()-6);ponRango(d.toLocaleDateString('sv-SE'),hoyStr())};
-$('bTodo').onclick=()=>{const f=Object.values(state).map(e=>diaLocal(fG(e))).filter(Boolean).sort();ponRango(f[0]||hoyStr(),f[f.length-1]||hoyStr())};
+const prefijo=m=>(String(m||'').trim().match(/^[A-Za-z]+/)||[''])[0].toUpperCase()||'(sin)';
+const b64=buf=>{let s='';const u=new Uint8Array(buf);for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)};
+// Gráfica de barras (+ línea acumulada opcional) dibujada en canvas -> PNG base64
+function grafica(titulo,etq,vals,acum,unid,color){
+  try{
+    const W=900,H=380,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');if(!g)return null;
+    g.fillStyle='#fff';g.fillRect(0,0,W,H);
+    g.fillStyle='#16345f';g.font='bold 18px Segoe UI, Arial';g.fillText(titulo,20,30);
+    const L=70,R=acum?70:25,T=55,B=70,pw=W-L-R,ph=H-T-B,n=Math.max(etq.length,1);
+    const mx=Math.max(...vals,0.001)*1.15,ma=acum?Math.max(...acum,0.001)*1.1:1;
+    g.strokeStyle='#e3e7ec';g.fillStyle='#5a6a7e';g.font='12px Segoe UI, Arial';g.lineWidth=1;
+    for(let i=0;i<=5;i++){const y=T+ph-ph*i/5;g.beginPath();g.moveTo(L,y);g.lineTo(L+pw,y);g.stroke();g.textAlign='right';g.fillText((mx*i/5).toFixed(mx<10?1:0),L-8,y+4);
+      if(acum){g.textAlign='left';g.fillText((ma*i/5).toFixed(ma<10?1:0),L+pw+8,y+4)}}
+    g.save();g.translate(18,T+ph/2);g.rotate(-Math.PI/2);g.textAlign='center';g.fillText(unid,0,0);g.restore();
+    const bw=pw/n;
+    vals.forEach((v,i)=>{const h=ph*v/mx,x=L+i*bw+bw*0.15,w=bw*0.7;g.fillStyle=color||'#2e9e4f';g.fillRect(x,T+ph-h,w,h);
+      g.fillStyle='#1c2b3f';g.textAlign='center';g.font='11px Segoe UI, Arial';if(n<=25)g.fillText(v.toFixed(1),x+w/2,T+ph-h-5);
+      g.save();g.translate(x+w/2,T+ph+12);if(n>8){g.rotate(-Math.PI/4);g.textAlign='right'}g.fillStyle='#5a6a7e';g.fillText(etq[i],0,4);g.restore()});
+    if(acum){g.strokeStyle='#e8792b';g.lineWidth=3;g.beginPath();acum.forEach((v,i)=>{const x=L+i*bw+bw/2,y=T+ph-ph*v/ma;i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
+      g.fillStyle='#e8792b';acum.forEach((v,i)=>{g.beginPath();g.arc(L+i*bw+bw/2,T+ph-ph*v/ma,4,0,7);g.fill()});
+      g.font='12px Segoe UI, Arial';g.textAlign='left';g.fillStyle=color||'#2e9e4f';g.fillRect(W-330,14,12,12);g.fillStyle='#1c2b3f';g.fillText('Por día',W-313,25);
+      g.fillStyle='#e8792b';g.fillRect(W-240,18,22,4);g.fillStyle='#1c2b3f';g.fillText('Acumulado (eje derecho)',W-212,25)}
+    return c.toDataURL('image/png').split(',')[1];
+  }catch(e){return null}
+}
 $('bXls').onclick=async()=>{
   const mx=(t,w)=>{$('msgX').textContent=t;$('msgX').className=w?'warn':''};
   try{
-    if(typeof XLSX==='undefined')return mx('No se cargó la librería de Excel; revisa la conexión y recarga.',1);
-    let a=$('fDesde').value,b=$('fHasta').value;
-    if(!a||!b)return mx('Indica las fechas desde y hasta.',1);
-    if(a>b)[a,b]=[b,a];
+    if(typeof ExcelJS==='undefined')return mx('No se cargó la librería de Excel; revisa la conexión y recarga.',1);
     if(!dirty){mx('Leyendo avance actualizado…');try{const e=await leerTC();if(e){state=e;render()}}catch(x){}}
-    const filas=Object.entries(state).map(([g,e])=>({g,e,dia:diaLocal(fG(e))}))
-      .filter(x=>x.e.estado==='montado'&&x.dia&&x.dia>=a&&x.dia<=b)
-      .sort((x,y)=>(fG(x.e)||'').localeCompare(fG(y.e)||'')||String(x.e.marca).localeCompare(String(y.e.marca)));
-    if(!filas.length)return mx(`No hay ensambles montados entre ${a} y ${b}.`,1);
-    const r1=v=>Math.round((v||0)*10)/10;
-    const wMod={};Object.values(wc).forEach(a=>{if(a.guid)wMod[a.guid]=a.w});
-    filas.forEach(x=>{if(wMod[x.g]!=null)x.e={...x.e,peso_kg:wMod[x.g]}});
+    mx('Generando Excel…');
     const aMod={};Object.values(wc).forEach(a=>{if(a.guid)aMod[a.guid]=a});
-    // Hoja 1: detalle
-    const det=filas.map(({g,e,dia})=>({'Fecha guardado':dia,'Hora guardado':horaLocal(fG(e)),'Marca':e.marca,'Grupo':grupoDe(e.marca).nom,'Rol':(aMod[g]&&aMod[g].rol)||'','Estructura':NOM_E[aMod[g]?tipoA(aMod[g]):tipoDe(e.marca)],'Modelo':e.modelo||'','Peso (kg)':r1(e.peso_kg),'Piezas':e.piezas??'','Marcó':e.usuario||'','Guardó':e.guardado_por||e.usuario||'','Marcado el':diaLocal(e.fecha)+' '+horaLocal(e.fecha),'GUID':g}));
-    // Hoja 2: resumen por marca
-    const pm={};filas.forEach(({e})=>{const k=e.marca;(pm[k]=pm[k]||{n:0,w:0,grp:grupoDe(k).nom});pm[k].n++;pm[k].w+=e.peso_kg||0});
-    const res=Object.keys(pm).sort().map(k=>({'Marca':k,'Grupo':pm[k].grp,'Cantidad':pm[k].n,'Peso total (kg)':r1(pm[k].w)}));
-    const totW=filas.reduce((t,x)=>t+(x.e.peso_kg||0),0);
-    res.push({'Marca':'TOTAL','Grupo':'','Cantidad':filas.length,'Peso total (kg)':r1(totW)});
-    // Hoja 3: resumen por día
-    const pd={};filas.forEach(({e,dia})=>{(pd[dia]=pd[dia]||{n:0,w:0});pd[dia].n++;pd[dia].w+=e.peso_kg||0});
-    const dias=Object.keys(pd).sort().map(d=>({'Fecha guardado':d,'Ensambles':pd[d].n,'Peso (kg)':r1(pd[d].w),'Peso (t)':Math.round(pd[d].w/10)/100}));
-    const wb=XLSX.utils.book_new();
-    const add=(rows,name,cols)=>{const ws=XLSX.utils.json_to_sheet(rows);ws['!cols']=cols.map(w=>({wch:w}));ws['!autofilter']={ref:ws['!ref']};XLSX.utils.book_append_sheet(wb,ws,name)};
-    add(det,'Detalle',[15,14,12,13,22,12,38,10,7,26,26,17,24]);
-    add(res,'Por marca',[12,13,10,15]);
-    add(dias,'Por día',[11,10,10,9]);
-    const enc=XLSX.utils.aoa_to_sheet([['Avance de montaje'],['Proyecto',proy],['Rango (fecha de guardado)',a+' a '+b],['Ensambles',filas.length],['Peso total (t)',Math.round(totW/10)/100],['Generado',new Date().toLocaleString('es-GT')],['Por',user]]);
-    enc['!cols']=[{wch:26},{wch:40}];XLSX.utils.book_append_sheet(wb,enc,'Info');
-    const num=(String(proy).match(/^\s*(\d{3,5})/)||[])[1]||'proyecto';
-    XLSX.writeFile(wb,`Avance_montaje_${num}_${a}${a===b?'':'_a_'+b}.xlsx`);
-    mx(`Exportados ${filas.length} ensambles (${(totW/1000).toFixed(2)} t) del ${a} al ${b}.`);
+    const filas=Object.entries(state).filter(([g,e])=>e.estado==='montado'&&diaLocal(fG(e)))
+      .map(([g,e])=>({g,e,w:aMod[g]?aMod[g].w:(e.peso_kg||0),dia:diaLocal(fG(e))}))
+      .sort((x,y)=>(fG(x.e)||'').localeCompare(fG(y.e)||'')||String(x.e.marca).localeCompare(String(y.e.marca)));
+    if(!filas.length)return mx('No hay ensambles montados para exportar.',1);
+    const r1=v=>Math.round((v||0)*10)/10,toDate=s=>{const[a,b,c]=s.split('-').map(Number);return (Date.UTC(a,b-1,c)-Date.UTC(1899,11,30))/864e5};
+    const AZ='FF16345F',NA='FFE8792B',GR='FF5A6A7E',BL='FFFFFFFF',CL='FFF3F6FA';
+    const wb=new ExcelJS.Workbook();wb.creator=user;wb.created=new Date();
+    const R=wb.addWorksheet('Resumen',{views:[{showGridLines:false}]});
+    const D=wb.addWorksheet('Detalle',{views:[{state:'frozen',ySplit:1}]});
+    // ---------- Detalle (tabla de Excel, lista para Insertar > Tabla dinámica)
+    const cols=[['Fecha guardado',14],['Hora guardado',9],['Marca',12],['Tipo',7],['Estructura',12],['Grupo color',13],['Rol',22],['Modelo',36],['Peso (kg)',11],['Piezas',8],['Marcó',26],['Guardó',26],['Marcado el',17],['GUID',25]];
+    D.addTable({name:'Montaje',ref:'A1',headerRow:true,style:{theme:'TableStyleMedium2',showRowStripes:true},
+      columns:cols.map(([n])=>({name:n,filterButton:true})),
+      rows:filas.map(({g,e,w,dia})=>[toDate(dia),horaLocal(fG(e)),e.marca,prefijo(e.marca),NOM_E[tipoDe(e.marca)],grupoDe(e.marca).nom,(aMod[g]&&aMod[g].rol)||'',e.modelo||'',r1(w),e.piezas??null,e.usuario||'',e.guardado_por||e.usuario||'',diaLocal(e.fecha)+' '+horaLocal(e.fecha),g])});
+    cols.forEach(([,w],i)=>D.getColumn(i+1).width=w);
+    D.getColumn(1).numFmt='yyyy-mm-dd';D.getColumn(9).numFmt='#,##0.0';
+    const N=filas.length+1,rg=c=>`Detalle!$${c}$2:$${c}$${N}`;
+    // ---------- Resumen
+    R.columns=[{width:16},{width:13},{width:13},{width:15},{width:3},{width:14},{width:13},{width:13},{width:14}];
+    try{const r=await fetch('icon.png');if(r.ok){const id=wb.addImage({base64:b64(await r.arrayBuffer()),extension:'png'});R.addImage(id,{tl:{col:2.1,row:0.35},ext:{width:46,height:46}})}}catch(e){}
+    // Logo de la empresa (logo.png en el repositorio), arriba a la izquierda, con el ícono de la extensión (más pequeño) a su lado
+    try{const r=await fetch('logo.png');if(r.ok){const id=wb.addImage({base64:b64(await r.arrayBuffer()),extension:'png'});R.addImage(id,{tl:{col:0.1,row:0.15},ext:{width:190,height:55}})}}catch(e){}
+    R.getRow(1).height=26;R.getRow(2).height=20;R.getRow(3).height=20;
+    R.mergeCells('D1:I1');R.getCell('D1').value='AVANCE DE MONTAJE';R.getCell('D1').font={bold:true,size:18,color:{argb:AZ}};
+    R.mergeCells('D2:I2');R.getCell('D2').value=proy;R.getCell('D2').font={bold:true,size:12,color:{argb:NA}};
+    R.mergeCells('D3:I3');R.getCell('D3').value=`NABLA Acero · Generado ${new Date().toLocaleString('es-GT')} por ${user}`;R.getCell('D3').font={size:9,color:{argb:GR}};
+    for(let c=1;c<=9;c++)R.getCell(4,c).border={bottom:{style:'medium',color:{argb:NA}}};
+    // KPIs
+    const totW=filas.reduce((t,x)=>t+x.w,0),fechas=[...new Set(filas.map(x=>x.dia))].sort();
+    const base=inv&&inv.length?inv:null,modW=base?base.reduce((t,a)=>t+(a.w||0),0):0;
+    const kpi=[['Ensambles montados',{formula:`COUNTA(${rg('C')})`,result:filas.length},'0'],
+               ['Toneladas montadas',{formula:`SUM(${rg('I')})/1000`,result:totW/1000},'#,##0.00'],
+               ['Toneladas en modelo',base?modW/1000:'—','#,##0.00'],
+               ['% avance (peso)',base&&modW?{formula:'B7/C7',result:totW/modW}:'—','0.0%']];
+    // fila 6 = títulos, fila 7 = valores (columnas A..D)
+    kpi.forEach(([t,v,f],i)=>{const h=R.getCell(6,i+1),c=R.getCell(7,i+1);h.value=t;c.value=v;c.numFmt=f;
+      h.font={bold:true,size:9,color:{argb:BL}};h.fill={type:'pattern',pattern:'solid',fgColor:{argb:AZ}};h.alignment={horizontal:'center',wrapText:true};
+      c.font={bold:true,size:16,color:{argb:AZ}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:CL}};c.alignment={horizontal:'center'}});
+    R.getRow(6).height=28;R.getRow(7).height=30;
+    R.getCell('F6').value='Período';R.getCell('F6').font={bold:true,size:9,color:{argb:GR}};
+    R.getCell('F7').value=`${fechas[0]} a ${fechas[fechas.length-1]}`;R.getCell('F7').font={bold:true,color:{argb:AZ}};
+    const encab=(row,col,txts)=>txts.forEach((t,i)=>{const c=R.getCell(row,col+i);c.value=t;c.font={bold:true,color:{argb:BL}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:AZ}};c.alignment={horizontal:'center'}});
+    const titulo=(row,col,t)=>{const c=R.getCell(row,col);c.value=t;c.font={bold:true,size:12,color:{argb:AZ}}};
+    const total=(row,col,n)=>{for(let i=0;i<n;i++){const c=R.getCell(row,col+i);c.font={bold:true};c.border={top:{style:'thin',color:{argb:AZ}}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:CL}}}};
+    // Tabla 1: por día (A..D)
+    let r=10;titulo(r-1,1,'Avance por día (fecha de guardado)');encab(r,1,['Fecha','Ensambles','Peso (t)','Acumulado (t)']);
+    const pd={};filas.forEach(x=>{(pd[x.dia]=pd[x.dia]||{n:0,w:0});pd[x.dia].n++;pd[x.dia].w+=x.w});
+    let acu=0;const r0=r+1;
+    fechas.forEach((d,i)=>{const k=r0+i;acu+=pd[d].w;
+      R.getCell(k,1).value=toDate(d);R.getCell(k,1).numFmt='yyyy-mm-dd';
+      R.getCell(k,2).value={formula:`COUNTIFS(${rg('A')},A${k})`,result:pd[d].n};
+      R.getCell(k,3).value={formula:`SUMIFS(${rg('I')},${rg('A')},A${k})/1000`,result:pd[d].w/1000};R.getCell(k,3).numFmt='#,##0.00';
+      R.getCell(k,4).value={formula:i?`D${k-1}+C${k}`:`C${k}`,result:acu/1000};R.getCell(k,4).numFmt='#,##0.00'});
+    let rt=r0+fechas.length;R.getCell(rt,1).value='Total';
+    R.getCell(rt,2).value={formula:`SUM(B${r0}:B${rt-1})`,result:filas.length};R.getCell(rt,3).value={formula:`SUM(C${r0}:C${rt-1})`,result:totW/1000};R.getCell(rt,3).numFmt='#,##0.00';total(rt,1,4);
+    // Tabla 2: por estructura (F..I)
+    titulo(r-1,6,'Por estructura');encab(r,6,['Estructura','Ensambles','Peso (t)','% del montado']);
+    ['principal','secundaria'].forEach((s,i)=>{const k=r+1+i,l=filas.filter(x=>NOM_E[tipoDe(x.e.marca)]===s),w=l.reduce((t,x)=>t+x.w,0);
+      R.getCell(k,6).value=s[0].toUpperCase()+s.slice(1);
+      R.getCell(k,7).value={formula:`COUNTIFS(${rg('E')},"${s}")`,result:l.length};
+      R.getCell(k,8).value={formula:`SUMIFS(${rg('I')},${rg('E')},"${s}")/1000`,result:w/1000};R.getCell(k,8).numFmt='#,##0.00';
+      R.getCell(k,9).value={formula:`IFERROR(H${k}/SUM(H$${r+1}:H$${r+2}),0)`,result:totW?w/totW:0};R.getCell(k,9).numFmt='0.0%'});
+    // Tabla 3: por tipo de marca (F..I), debajo
+    const pt={};filas.forEach(x=>{const p=prefijo(x.e.marca);(pt[p]=pt[p]||{n:0,w:0});pt[p].n++;pt[p].w+=x.w});
+    const tipos=Object.keys(pt).sort((a,b)=>pt[b].w-pt[a].w);
+    let r3=r+5;titulo(r3-1,6,'Por tipo de marca');encab(r3,6,['Tipo','Ensambles','Peso (t)','% del montado']);
+    tipos.forEach((p,i)=>{const k=r3+1+i;R.getCell(k,6).value=p;
+      R.getCell(k,7).value={formula:`COUNTIFS(${rg('D')},F${k})`,result:pt[p].n};
+      R.getCell(k,8).value={formula:`SUMIFS(${rg('I')},${rg('D')},F${k})/1000`,result:pt[p].w/1000};R.getCell(k,8).numFmt='#,##0.00';
+      R.getCell(k,9).value={formula:`IFERROR(H${k}/${totW?`SUM(${rg('I')})/1000`:'1'},0)`,result:totW?pt[p].w/totW:0};R.getCell(k,9).numFmt='0.0%'});
+    const rt3=r3+1+tipos.length;R.getCell(rt3,6).value='Total';
+    R.getCell(rt3,7).value={formula:`SUM(G${r3+1}:G${rt3-1})`,result:filas.length};R.getCell(rt3,8).value={formula:`SUM(H${r3+1}:H${rt3-1})`,result:totW/1000};R.getCell(rt3,8).numFmt='#,##0.00';total(rt3,6,4);
+    // Gráficas (imagen)
+    let rg0=Math.max(rt,rt3)+3;
+    const g1=grafica('Toneladas montadas por día',fechas.map(d=>d.slice(5)),fechas.map(d=>pd[d].w/1000),fechas.reduce((a,d)=>(a.push((a.length?a[a.length-1]:0)+pd[d].w/1000),a),[]),'t','#2e9e4f');
+    if(g1){titulo(rg0-1,1,'Gráfica: avance por día');R.addImage(wb.addImage({base64:g1,extension:'png'}),{tl:{col:0,row:rg0},ext:{width:720,height:304}});rg0+=23}
+    const g2=grafica('Toneladas montadas por tipo de marca',tipos,tipos.map(p=>pt[p].w/1000),null,'t','#16345f');
+    if(g2){titulo(rg0-1,1,'Gráfica: por tipo de marca');R.addImage(wb.addImage({base64:g2,extension:'png'}),{tl:{col:0,row:rg0},ext:{width:720,height:304}})}
+    R.pageSetup={orientation:'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0};
+    // ---------- Por marca
+    const M=wb.addWorksheet('Por marca',{views:[{state:'frozen',ySplit:1}]});
+    const pm={};filas.forEach(x=>{const k=x.e.marca;(pm[k]=pm[k]||{n:0,w:0});pm[k].n++;pm[k].w+=x.w});
+    M.addTable({name:'PorMarca',ref:'A1',headerRow:true,totalsRow:true,style:{theme:'TableStyleMedium2',showRowStripes:true},
+      columns:[{name:'Marca',totalsRowLabel:'Total',filterButton:true},{name:'Tipo',filterButton:true},{name:'Estructura',filterButton:true},{name:'Cantidad',totalsRowFunction:'sum',filterButton:true},{name:'Peso total (kg)',totalsRowFunction:'sum',filterButton:true}],
+      rows:Object.keys(pm).sort().map(k=>[k,prefijo(k),NOM_E[tipoDe(k)],pm[k].n,r1(pm[k].w)])});
+    [14,8,12,10,15].forEach((w,i)=>M.getColumn(i+1).width=w);M.getColumn(5).numFmt='#,##0.0';
+    // ---------- Descargar
+    const buf=await wb.xlsx.writeBuffer(),blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const num=(String(proy).match(/^\s*(\d{3,5})/)||[])[1]||'proyecto',a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=`Avance_montaje_${num}_${new Date().toLocaleDateString('sv-SE')}.xlsx`;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
+    mx(`Exportados ${filas.length} ensambles (${(totW/1000).toFixed(2)} t).`);
   }catch(e){mx('Error al exportar: '+e.message,1)}
 };
 async function aplicarEstr(){
