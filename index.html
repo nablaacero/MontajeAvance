@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Avance de montaje</title>
 <script src="https://components.connect.trimble.com/trimble-connect-workspace-api/index.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;font:14px/1.4 "Segoe UI",system-ui,sans-serif;color:#1c2b3f;background:#fff}
 header{background:#16345f;color:#fff;padding:12px 14px;border-bottom:3px solid #e8792b}
@@ -24,6 +25,10 @@ td{padding:5px 0;text-align:right}th:first-child,td:first-child{text-align:left}
 #sel{background:#f3f6fa;border-radius:4px;padding:8px;margin:6px 0;min-height:40px;word-break:break-word}
 #msg{font-size:12px;color:#5a6a7e;margin-top:8px}.warn{color:#b3361b!important}
 a.lnk{color:#16345f;font-size:12px;cursor:pointer;text-decoration:underline;margin-right:12px}
+#res td{font-size:12px}.act{white-space:nowrap}.act a{color:#16345f;cursor:pointer;text-decoration:underline;margin-left:6px;font-size:11px}
+tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
+.bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
+.nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
 <header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v1.1</small></header>
 <section>
@@ -36,14 +41,23 @@ a.lnk{color:#16345f;font-size:12px;cursor:pointer;text-decoration:underline;marg
 </section>
 <section>
  <h2>ESTADO REGISTRADO</h2>
- <table><tr><th>Montado</th><th>Ens.</th><th>Ton</th></tr><tbody id="res"></tbody></table>
- <div style="font-size:12px;color:#5a6a7e;margin-top:6px">Todo lo que no tiene estado se muestra en gris.</div>
+ <table><tr><th>Grupo</th><th>Ens.</th><th>Ton</th><th>%</th><th></th></tr><tbody id="res"></tbody></table>
+ <div id="avance"></div>
+ <div class="row"><button class="btn" id="bInv">Actualizar avance</button></div>
+ <div class="nota">«ver» muestra solo ese grupo en el modelo · «sel» lo selecciona. % de cada grupo = montado / total del grupo (por peso). Lo pendiente se muestra en gris.</div>
 </section>
 <section>
  <h2>ENSAMBLES SELECCIONADOS</h2>
  <div id="sel">Selecciona piezas en el modelo.</div>
  <div class="row"><button class="btn g" data-e="montado">Montado</button><button class="btn" data-e="none">Quitar estado</button></div>
  <div class="row"><button class="btn pri" id="bSave" disabled>Guardar</button></div>
+</section>
+<section>
+ <h2>EXPORTAR A EXCEL</h2>
+ <div class="row" style="margin-top:0"><div style="flex:1"><label>DESDE</label><input type="date" id="fDesde"></div><div style="flex:1"><label>HASTA</label><input type="date" id="fHasta"></div></div>
+ <div class="row"><button class="btn" id="bHoy">Hoy</button><button class="btn" id="b7">Últimos 7 días</button><button class="btn" id="bTodo">Todo</button></div>
+ <div class="row"><button class="btn g" id="bXls">Exportar Excel</button></div>
+ <div id="msgX" style="font-size:12px;color:#5a6a7e;margin-top:6px">Exporta los ensambles montados según la fecha en que se guardaron.</div>
 </section>
 <section><h2>DIAGNÓSTICO</h2><div class="row" style="margin-top:0"><button class="btn" id="bDiag">Datos de la selección</button><button class="btn" id="bPerm">Probar permisos</button></div>
 <pre id="diag" style="white-space:pre-wrap;font-size:11px;max-height:280px;overflow:auto;margin:8px 0 0"></pre></section>
@@ -58,7 +72,7 @@ const GRUPOS=[
   {k:'verde',nom:'Resto',re:/^/,rgb:{r:46,g:158,b:79,a:255},hex:'#2e9e4f'}
 ];
 const grupoDe=m=>GRUPOS.find(g=>g.re.test(String(m||'').trim()));
-let API,state={},sel=[],modo='all',rol='marcar',dirty=0,user='desconocido',proy='proyecto',names={},wc={},tok=null,esperaTok=null,baseTC=null,carpetaId=null,pid=null,info=null,cargado=false,isolado=false,puedeMarcar=true,avisoRol='';
+let API,state={},sel=[],modo='all',rol='marcar',dirty=0,user='desconocido',proy='proyecto',names={},wc={},tok=null,esperaTok=null,baseTC=null,carpetaId=null,pid=null,info=null,cargado=false,isolado=false,puedeMarcar=true,avisoRol='',pend=new Set(),inv=null,invBusy=false,listas={};
 const CARPETA='5_FAB/5.5_DB_REGISTROS',ARCH='avance_actual.json';
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const say=(t,w)=>{$('msg').textContent=t;$('msg').className=w?'warn':''};
@@ -105,6 +119,7 @@ async function init(){
     }
     if(!puedeMarcar){rol='ver';$('modoSel').value='ver';$('modoSel').querySelector('option[value="marcar"]').disabled=true;try{await paint()}catch(e){}}
     render();aplicarRol();if(avisoRol)say(avisoRol,!puedeMarcar&&avisoRol.startsWith('No se pudo'));else if(!$('msg').classList.contains('warn'))say('Listo. '+Object.keys(state).length+' ensambles con estado registrado.');
+    setTimeout(calcInv,1500);
   }catch(e){say('No se pudo iniciar: '+e.message,1)}
 }
 
@@ -219,11 +234,80 @@ async function readSel(){
 }
 
 function render(){
-  const acc={},tot=[0,0];GRUPOS.forEach(g=>acc[g.k]=[0,0]);
-  for(const g in state){const e=state[g];if(e.estado!=='montado')continue;const a=acc[grupoDe(e.marca).k];a[0]++;a[1]+=e.peso_kg||0;tot[0]++;tot[1]+=e.peso_kg||0}
-  $('res').innerHTML=GRUPOS.map(g=>`<tr><td><span class="dot" style="background:${g.hex}"></span>${g.nom}</td><td>${acc[g.k][0]}</td><td>${(acc[g.k][1]/1000).toFixed(1)}</td></tr>`).join('')
-    +`<tr style="font-weight:600;border-top:1px solid #c6ced8"><td>Total montado</td><td>${tot[0]}</td><td>${(tot[1]/1000).toFixed(1)}</td></tr>`;
+  const T=v=>(v/1000).toFixed(1),P=(a,b)=>b>0?(100*a/b).toFixed(1)+'%':'—',W=l=>l.reduce((t,a)=>t+(a.w||0),0);
+  const act=(k,n)=>`<span class="act"><a data-a="ver" data-k="${k}" data-n="${n}">ver</a><a data-a="sel" data-k="${k}" data-n="${n}">sel</a></span>`;
+  let filas='',barra='';listas={};
+  if(inv&&inv.length){
+    const r={},pen=[];GRUPOS.forEach(g=>r[g.k]={m:[],t:[]});
+    for(const a of inv){const g=r[grupoDe(a.marca).k];g.t.push(a);(state[a.guid]&&state[a.guid].estado==='montado'?g.m:pen).push(a)}
+    const mont=GRUPOS.flatMap(g=>r[g.k].m),totW=W(inv),mW=W(mont);
+    filas=GRUPOS.map(g=>{const x=r[g.k];listas[g.k]=x.m;
+      return `<tr><td><span class="dot" style="background:${g.hex}"></span>${g.nom}</td><td>${x.m.length}/${x.t.length}</td><td>${T(W(x.m))}/${T(W(x.t))}</td><td>${P(W(x.m),W(x.t))}</td><td>${act(g.k,g.nom)}</td></tr>`}).join('');
+    listas.pen=pen;listas.mont=mont;
+    filas+=`<tr><td><span class="dot" style="background:#bdbdbd"></span>Pendiente</td><td>${pen.length}</td><td>${T(W(pen))}</td><td>${P(W(pen),totW)}</td><td>${act('pen','Pendiente')}</td></tr>`;
+    filas+=`<tr class="tot"><td>Total montado</td><td>${mont.length}/${inv.length}</td><td>${T(mW)}/${T(totW)}</td><td>${P(mW,totW)}</td><td><span class="act"><a data-a="todo">todo</a><a data-a="sel" data-k="mont" data-n="Montado">sel</a></span></td></tr>`;
+    const pc=totW>0?100*mW/totW:0,enInv=new Set(inv.map(a=>a.guid));
+    const fuera=Object.keys(state).filter(g=>state[g].estado==='montado'&&!enInv.has(g)).length;
+    barra=`<div class="bar"><span style="width:${Math.min(pc,100).toFixed(1)}%"></span></div><div class="nota">Avance por peso: <b>${pc.toFixed(1)} %</b> · por cantidad: <b>${P(mont.length,inv.length)}</b>${fuera?` · ${fuera} montado(s) guardado(s) no están en los modelos cargados`:''}</div>`;
+  }else{
+    const acc={},tot=[0,0];GRUPOS.forEach(g=>acc[g.k]=[0,0]);
+    for(const g in state){const e=state[g];if(e.estado!=='montado')continue;const a=acc[grupoDe(e.marca).k];a[0]++;a[1]+=e.peso_kg||0;tot[0]++;tot[1]+=e.peso_kg||0}
+    filas=GRUPOS.map(g=>`<tr><td><span class="dot" style="background:${g.hex}"></span>${g.nom}</td><td>${acc[g.k][0]}</td><td>${T(acc[g.k][1])}</td><td>—</td><td></td></tr>`).join('')
+      +`<tr class="tot"><td>Total montado</td><td>${tot[0]}</td><td>${T(tot[1])}</td><td>—</td><td></td></tr>`;
+    barra=`<div class="nota">${invBusy?'Calculando pendiente y % de avance…':(inv?'No se encontraron ensambles en los modelos cargados. Carga el modelo y presiona «Actualizar avance».':'Presiona «Actualizar avance» para ver lo pendiente y el %.')}</div>`;
+  }
+  $('res').innerHTML=filas;$('avance').innerHTML=barra;
   $('bSave').disabled=!dirty||rol!=='marcar';$('bSave').textContent=dirty?`Guardar (${dirty} cambios)`:'Guardar';
+}
+
+// ---- Inventario de ensambles de los modelos cargados (para pendiente y %)
+async function pool(arr,n,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,arr.length)},async()=>{while(i<arr.length){const j=i++;await fn(arr[j],j)}}))}
+async function calcInv(){
+  if(invBusy||!API)return;invBusy=true;render();
+  try{
+    (await API.viewer.getModels()).forEach(m=>names[m.id]=m.name);
+    const all=(await API.viewer.getObjects())||[],out=[];
+    for(const m of all){
+      const mid=m.modelId,ids=(m.objects||[]).map(o=>o.id);if(!ids.length)continue;
+      const P={};
+      for(let i=0;i<ids.length;i+=500){say(`Calculando avance… leyendo objetos ${Math.min(i+500,ids.length)}/${ids.length}`);
+        ((await API.viewer.getObjectProperties(mid,ids.slice(i,i+500)))||[]).forEach(p=>P[p.id]=p)}
+      let asm=Object.values(P).filter(ASM);
+      if(!asm.length){ // los ensambles no vienen en la lista: se buscan como padres de las piezas
+        const parts=Object.values(P).filter(p=>!FAST(p)).map(p=>p.id),par=new Set();
+        for(let i=0;i<parts.length;i+=500){try{((await API.viewer.getHierarchyParents(mid,parts.slice(i,i+500),4,false))||[]).forEach(x=>par.add(x.id))}catch(e){}}
+        (await props(mid,[...par].filter(id=>!P[id]))).forEach(p=>P[p.id]=p);
+        asm=[...par].map(id=>P[id]).filter(p=>p&&ASM(p));
+      }
+      asm=asm.filter(a=>conLetra(a.product&&a.product.name));
+      const guids=[];for(let i=0;i<asm.length;i+=500)guids.push(...((await API.viewer.convertToObjectIds(mid,asm.slice(i,i+500).map(a=>a.id)))||[]));
+      let n=0;
+      await pool(asm,6,async(a,j)=>{
+        const k=mid+':'+a.id;
+        if(!wc[k]){
+          let kids=[];try{kids=(await API.viewer.getHierarchyChildren(mid,[a.id],4,true))||[]}catch(e){}
+          const miss=kids.map(x=>x.id).filter(id=>!P[id]);if(miss.length)(await props(mid,miss)).forEach(p=>P[p.id]=p);
+          const w=kids.map(x=>P[x.id]).filter(p=>p&&!FAST(p)).reduce((t,p)=>t+pesoDe(p),0);
+          wc[k]={mid,rid:a.id,guid:guids[j],marca:a.product.name,w:Math.round(w*10)/10,n:kids.length,modelo:names[mid]||'',ids:[a.id,...kids.map(x=>x.id)]};
+        }
+        out.push(wc[k]);if(++n%25===0)say(`Calculando avance… ensambles ${n}/${asm.length}`);
+      });
+    }
+    inv=out;invBusy=false;render();
+    say(out.length?`Avance calculado: ${out.length} ensambles en los modelos cargados.`:'No se encontraron ensambles en los modelos cargados.',!out.length);
+  }catch(e){say('No se pudo calcular el avance: '+e.message,1)}
+  finally{invBusy=false;render()}
+}
+async function aislar(lista){
+  if(!lista.length){await API.viewer.setObjectState(undefined,{visible:false});isolado=true;return}
+  const sl=selOf(lista).modelObjectIds;let ok=false;
+  try{ok=await API.viewer.isolateEntities(sl.map(g=>({modelId:g.modelId,entityIds:g.objectRuntimeIds})))}catch(e){ok=false}
+  if(ok===false){
+    const ver={};sl.forEach(g=>g.objectRuntimeIds.forEach(id=>ver[g.modelId+':'+id]=1));
+    const ocultar=(await todosIds()).map(g=>({modelId:g.modelId,objectRuntimeIds:g.objectRuntimeIds.filter(id=>!ver[g.modelId+':'+id])})).filter(g=>g.objectRuntimeIds.length);
+    if(ocultar.length)await API.viewer.setObjectState({modelObjectIds:ocultar},{visible:false});
+  }
+  isolado=true;
 }
 
 async function marcar(est){
@@ -233,9 +317,9 @@ async function marcar(est){
     if(!sel.length)return say('Selecciona primero piezas de un ensamble.',1);
     const f=new Date().toISOString(),ya=[];
     for(const a of sel){
-      if(est==='none'){if(state[a.guid]){delete state[a.guid];dirty++}}
+      if(est==='none'){if(state[a.guid]){delete state[a.guid];pend.delete(a.guid);dirty++}}
       else if(state[a.guid]&&state[a.guid].estado==='montado')ya.push(a);
-      else{state[a.guid]={guid:a.guid,marca:a.marca,modelo:a.modelo,peso_kg:a.w,piezas:a.n,estado:'montado',usuario:user,fecha:f};dirty++}
+      else{state[a.guid]={guid:a.guid,marca:a.marca,modelo:a.modelo,peso_kg:a.w,piezas:a.n,estado:'montado',usuario:user,fecha:f};pend.add(a.guid);dirty++}
     }
     if(est==='none')await API.viewer.setObjectState(selOf(sel),{color:RGB.gris});
     else for(const g of GRUPOS){const l=sel.filter(a=>grupoDe(a.marca)===g);if(l.length)await API.viewer.setObjectState(selOf(l),{color:g.rgb})}
@@ -275,19 +359,7 @@ async function paint(){
     await API.viewer.setObjectState(selOf(grp[x.k]),st);
   }
   const todos=GRUPOS.flatMap(x=>grp[x.k]);
-  if(modo==='con'){
-    if(!todos.length)await API.viewer.setObjectState(undefined,{visible:false});
-    else{
-      const sl=selOf(todos).modelObjectIds;let ok=false;
-      try{ok=await API.viewer.isolateEntities(sl.map(g=>({modelId:g.modelId,entityIds:g.objectRuntimeIds})))}catch(e){ok=false}
-      if(ok===false){
-        const ver={};sl.forEach(g=>g.objectRuntimeIds.forEach(id=>ver[g.modelId+':'+id]=1));
-        const ocultar=(await todosIds()).map(g=>({modelId:g.modelId,objectRuntimeIds:g.objectRuntimeIds.filter(id=>!ver[g.modelId+':'+id])})).filter(g=>g.objectRuntimeIds.length);
-        if(ocultar.length)await API.viewer.setObjectState({modelObjectIds:ocultar},{visible:false});
-      }
-    }
-    isolado=true;
-  }
+  if(modo==='con')await aislar(todos);
   return falta;
 }
 function aplicarRol(){
@@ -300,10 +372,13 @@ async function guardar(){
   if(!puedeMarcar)return say('Tu usuario no tiene habilitado el marcado de avance.',1);
   if(!cargado)return say('No se pudo leer el avance de Trimble; no se guarda para no sobrescribirlo. Recarga e inténtalo de nuevo.',1);
   localStorage.setItem(key(),JSON.stringify(state));
-  try{say('Guardando en Trimble Connect…');await escribirTC(ARCH,snap());dirty=0;render();say('Guardado en Trimble Connect ('+CARPETA+').')}
+  // Sello "guardado": fecha/hora en que el montaje quedó guardado en Trimble
+  const t=new Date().toISOString(),nuevo={...state};
+  for(const g of pend)if(nuevo[g])nuevo[g]={...nuevo[g],guardado:t,guardado_por:user};
+  try{say('Guardando en Trimble Connect…');await escribirTC(ARCH,snap(nuevo));state=nuevo;pend.clear();localStorage.setItem(key(),JSON.stringify(state));dirty=0;render();say('Guardado en Trimble Connect ('+CARPETA+').')}
   catch(e){render();say('Se guardó en este equipo, pero no en Trimble: '+e.message,1)}
 }
-const snap=()=>JSON.stringify({proyecto:proy,num_proyecto:(String(proy).match(/^\s*(\d{3,5})/)||[])[1]||'',actualizado:new Date().toISOString(),actualizado_por:user,total_ensambles:Object.keys(state).length,total_peso_kg:Math.round(Object.values(state).reduce((t,e)=>t+(e.peso_kg||0),0)*10)/10,ensambles:state},null,1);
+const snap=(s=state)=>JSON.stringify({proyecto:proy,num_proyecto:(String(proy).match(/^\s*(\d{3,5})/)||[])[1]||'',actualizado:new Date().toISOString(),actualizado_por:user,total_ensambles:Object.keys(s).length,total_peso_kg:Math.round(Object.values(s).reduce((t,e)=>t+(e.peso_kg||0),0)*10)/10,ensambles:s},null,1);
 
 $('modoSel').onchange=async()=>{
   rol=$('modoSel').value;
@@ -311,7 +386,7 @@ $('modoSel').onchange=async()=>{
   aplicarRol();
   try{say('Aplicando colores…');const f=await paint();say(f?`${f} ensamble(s) guardados no se encontraron en el visor.`:(rol==='marcar'?'Modo marcado: selecciona piezas y asigna estado.':'Modo visualización: solo lectura.'))}catch(e){say(e.message,1)}
 };
-$('bCol').onclick=async()=>{try{say('Coloreando…');if(!dirty){try{const e=await leerTC();if(e){state=e;render()}}catch(x){}}const f=await paint();say(f?`Coloreado. ${f} ensamble(s) guardados no están cargados en el visor.`:'Avance coloreado.')}catch(e){say(e.message,1)}};
+$('bCol').onclick=async()=>{try{say('Coloreando…');if(!dirty){try{const e=await leerTC();if(e){state=e;render()}}catch(x){}}if(!inv||!inv.length)await calcInv();const f=await paint();say(f?`Coloreado. ${f} ensamble(s) guardados no están cargados en el visor.`:'Avance coloreado.')}catch(e){say(e.message,1)}};
 $('bQuit').onclick=async()=>{try{if(isolado)await mostrarTodo();await API.viewer.setObjectState(undefined,{color:'reset',visible:'reset'});say('Colores restablecidos.')}catch(e){say(e.message,1)}};
 $('modo').onclick=async e=>{
   if(!e.target.dataset.m)return;modo=e.target.dataset.m;
@@ -320,6 +395,67 @@ $('modo').onclick=async e=>{
 };
 document.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>marcar(b.dataset.e));
 $('bSave').onclick=guardar;
+// ---- Exportar a Excel por rango de fechas (fecha local de marcado)
+const diaLocal=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleDateString('sv-SE')};
+const horaLocal=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleTimeString('es-GT',{hour:'2-digit',minute:'2-digit',hour12:false})};
+const fG=e=>e.guardado||e.fecha; // fecha de guardado (registros anteriores: fecha de marcado)
+const ponRango=(a,b)=>{$('fDesde').value=a;$('fHasta').value=b};
+const hoyStr=()=>new Date().toLocaleDateString('sv-SE');
+ponRango(hoyStr(),hoyStr());
+$('bHoy').onclick=()=>ponRango(hoyStr(),hoyStr());
+$('b7').onclick=()=>{const d=new Date();d.setDate(d.getDate()-6);ponRango(d.toLocaleDateString('sv-SE'),hoyStr())};
+$('bTodo').onclick=()=>{const f=Object.values(state).map(e=>diaLocal(fG(e))).filter(Boolean).sort();ponRango(f[0]||hoyStr(),f[f.length-1]||hoyStr())};
+$('bXls').onclick=async()=>{
+  const mx=(t,w)=>{$('msgX').textContent=t;$('msgX').className=w?'warn':''};
+  try{
+    if(typeof XLSX==='undefined')return mx('No se cargó la librería de Excel; revisa la conexión y recarga.',1);
+    let a=$('fDesde').value,b=$('fHasta').value;
+    if(!a||!b)return mx('Indica las fechas desde y hasta.',1);
+    if(a>b)[a,b]=[b,a];
+    if(!dirty){mx('Leyendo avance actualizado…');try{const e=await leerTC();if(e){state=e;render()}}catch(x){}}
+    const filas=Object.entries(state).map(([g,e])=>({g,e,dia:diaLocal(fG(e))}))
+      .filter(x=>x.e.estado==='montado'&&x.dia&&x.dia>=a&&x.dia<=b)
+      .sort((x,y)=>(fG(x.e)||'').localeCompare(fG(y.e)||'')||String(x.e.marca).localeCompare(String(y.e.marca)));
+    if(!filas.length)return mx(`No hay ensambles montados entre ${a} y ${b}.`,1);
+    const r1=v=>Math.round((v||0)*10)/10;
+    // Hoja 1: detalle
+    const det=filas.map(({g,e,dia})=>({'Fecha guardado':dia,'Hora guardado':horaLocal(fG(e)),'Marca':e.marca,'Grupo':grupoDe(e.marca).nom,'Modelo':e.modelo||'','Peso (kg)':r1(e.peso_kg),'Piezas':e.piezas??'','Marcó':e.usuario||'','Guardó':e.guardado_por||e.usuario||'','Marcado el':diaLocal(e.fecha)+' '+horaLocal(e.fecha),'GUID':g}));
+    // Hoja 2: resumen por marca
+    const pm={};filas.forEach(({e})=>{const k=e.marca;(pm[k]=pm[k]||{n:0,w:0,grp:grupoDe(k).nom});pm[k].n++;pm[k].w+=e.peso_kg||0});
+    const res=Object.keys(pm).sort().map(k=>({'Marca':k,'Grupo':pm[k].grp,'Cantidad':pm[k].n,'Peso total (kg)':r1(pm[k].w)}));
+    const totW=filas.reduce((t,x)=>t+(x.e.peso_kg||0),0);
+    res.push({'Marca':'TOTAL','Grupo':'','Cantidad':filas.length,'Peso total (kg)':r1(totW)});
+    // Hoja 3: resumen por día
+    const pd={};filas.forEach(({e,dia})=>{(pd[dia]=pd[dia]||{n:0,w:0});pd[dia].n++;pd[dia].w+=e.peso_kg||0});
+    const dias=Object.keys(pd).sort().map(d=>({'Fecha guardado':d,'Ensambles':pd[d].n,'Peso (kg)':r1(pd[d].w),'Peso (t)':Math.round(pd[d].w/10)/100}));
+    const wb=XLSX.utils.book_new();
+    const add=(rows,name,cols)=>{const ws=XLSX.utils.json_to_sheet(rows);ws['!cols']=cols.map(w=>({wch:w}));ws['!autofilter']={ref:ws['!ref']};XLSX.utils.book_append_sheet(wb,ws,name)};
+    add(det,'Detalle',[15,14,12,13,38,10,7,26,26,17,24]);
+    add(res,'Por marca',[12,13,10,15]);
+    add(dias,'Por día',[11,10,10,9]);
+    const enc=XLSX.utils.aoa_to_sheet([['Avance de montaje'],['Proyecto',proy],['Rango (fecha de guardado)',a+' a '+b],['Ensambles',filas.length],['Peso total (t)',Math.round(totW/10)/100],['Generado',new Date().toLocaleString('es-GT')],['Por',user]]);
+    enc['!cols']=[{wch:26},{wch:40}];XLSX.utils.book_append_sheet(wb,enc,'Info');
+    const num=(String(proy).match(/^\s*(\d{3,5})/)||[])[1]||'proyecto';
+    XLSX.writeFile(wb,`Avance_montaje_${num}_${a}${a===b?'':'_a_'+b}.xlsx`);
+    mx(`Exportados ${filas.length} ensambles (${(totW/1000).toFixed(2)} t) del ${a} al ${b}.`);
+  }catch(e){mx('Error al exportar: '+e.message,1)}
+};
+$('bInv').onclick=()=>{inv=null;calcInv()};
+$('res').onclick=async e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  try{
+    if(b.dataset.a==='todo'){say('Mostrando todo…');if(isolado)await mostrarTodo();const m=modo;modo='all';await paint();modo=m;return say('Mostrando todo el modelo con el avance coloreado.')}
+    const l=listas[b.dataset.k]||[],n=b.dataset.n;
+    if(!l.length)return say('No hay ensambles en «'+n+'».',1);
+    if(b.dataset.a==='ver'){
+      say('Mostrando «'+n+'»…');const m=modo;modo='all';await paint();modo=m;await aislar(l);
+      say(`Mostrando ${l.length} ensamble(s) de «${n}». Usa «todo» para ver el modelo completo.`);
+    }else{
+      await API.viewer.setSelection(selOf(l.map(a=>({mid:a.mid,rid:a.rid}))),'set');
+      say(`${l.length} ensamble(s) de «${n}» seleccionados.`);
+    }
+  }catch(x){say(x.message,1)}
+};
 $('bPerm').onclick=async()=>{
   const out=$('diag');out.textContent='Consultando permisos…';
   try{
