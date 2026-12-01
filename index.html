@@ -30,7 +30,7 @@ tr.tot td{font-weight:600;border-top:1px solid #c6ced8}
 .bar{height:12px;background:#e3e7ec;border-radius:6px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;background:#2e9e4f}
 .nota{font-size:12px;color:#5a6a7e;margin-top:6px}
 </style></head><body>
-<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v2.2</small></header>
+<header><h1>Avance de montaje</h1><small>NABLA Acero · seguimiento por ensamble · v2.3</small></header>
 <section>
  <label>MODO</label>
  <select id="modoSel"><option value="marcar">Marcado de avance</option><option value="ver">Visualización de avance</option></select>
@@ -142,6 +142,8 @@ async function init(){
     API=await TrimbleConnectWorkspace.connect(window.parent,(ev,d)=>{if(ev==='viewer.onSelectionChanged')readSel();if(ev==='viewer.onModelStateChanged'||ev==='viewer.onModelReset'){clearTimeout(tModel);tModel=setTimeout(revisarModelos,2500)}if(ev==='extension.accessToken'){const t=d&&d.data!==undefined?d.data:d;if(t&&t!=='pending'&&t!=='denied'){tok=t;if(esperaTok){esperaTok(t);esperaTok=null}}}},30000);
     try{proy=(await API.project.getProject()).name||proy}catch(e){}
     try{const u=await API.user.getUser();user=u.email||u.id||user}catch(e){}
+    say('Verificando acceso…');
+    try{if(await esExterno())return bloquear()}catch(e){console.warn('Grupo Externo: no se pudo verificar —',e.message)}
     try{state=JSON.parse(localStorage.getItem(key())||'{}')}catch(e){}
     say('Leyendo avance guardado en Trimble Connect…');
     try{const e=await leerTC();cargado=true;if(e)state=e}catch(err){say('No se pudo leer '+CARPETA+': '+err.message+' Se usa la copia local.',1)}
@@ -176,13 +178,16 @@ async function tc(ruta){
   if(!r.ok)throw new Error('Trimble respondió '+r.status+' en '+ruta);
   return r.json();
 }
-async function carpeta(){
-  if(carpetaId)return carpetaId;
+async function conectarTC(){
   const t=await token();pid=pid||(await API.project.getProject()).id;
   if(!baseTC)for(const b of ['https://app.connect.trimble.com','https://app21.connect.trimble.com','https://app22.connect.trimble.com','https://app31.connect.trimble.com','https://app32.connect.trimble.com']){
     try{const r=await fetch(b+'/tc/api/2.0/projects/'+pid,{headers:{Authorization:'Bearer '+t}});if(r.ok){info=await r.json();baseTC=b+'/tc/api/2.0';break}}catch(e){}
   }
   if(!baseTC)throw new Error('No pude abrir el proyecto con la API de Trimble Connect.');
+}
+async function carpeta(){
+  if(carpetaId)return carpetaId;
+  await conectarTC();
   let cur=info.rootId;
   for(const p of CARPETA.split('/')){
     const f=((await tc('/folders/'+cur+'/items'))||[]).find(x=>String(x.type).toUpperCase()==='FOLDER'&&norm(x.name)===norm(p));
@@ -191,6 +196,41 @@ async function carpeta(){
   }
   return carpetaId=cur;
 }
+// ---- Bloqueo para el grupo «Externo» del equipo del proyecto
+const GRUPO_BLOQ=/^externos?$/; // nombre del grupo (sin mayúsculas ni tildes)
+let bloqueado=false;
+const lista=j=>Array.isArray(j)?j:(j&&(j.items||j.groups||j.users||j.members||j.data))||[];
+async function idsYo(){
+  const ids=new Set();const add=u=>{if(!u)return;[u.id,u.tiduuid,u.userId].forEach(x=>x&&ids.add(String(x)));const e=u.email||u.emailAddress;if(e)ids.add(String(e).toLowerCase())};
+  try{add(await API.user.getUser())}catch(e){}
+  try{const x=await fetch(baseTC+'/users/me',{headers:{Authorization:'Bearer '+tok}});if(x.ok)add(await x.json())}catch(e){}
+  return ids;
+}
+async function getJ(ruta){const r=await fetch(baseTC+ruta,{headers:{Authorization:'Bearer '+tok}});if(!r.ok)throw new Error(ruta+' -> '+r.status);return r.json()}
+// true = pertenece a «Externo»; false = no pertenece o el grupo no existe; lanza error si no se pudo consultar
+async function esExterno(){
+  await conectarTC();
+  let grupos=null,err='';
+  for(const r of ['/groups?projectId='+pid,'/projects/'+pid+'/groups']){try{grupos=lista(await getJ(r));break}catch(e){err=e.message}}
+  if(!grupos)throw new Error('no pude leer los grupos ('+err+')');
+  const gs=grupos.filter(g=>GRUPO_BLOQ.test(norm(g.name||g.groupName||'')));
+  if(!gs.length)return false;
+  const yo=await idsYo();
+  for(const g of gs){
+    let miembros=lista(g.users||g.members);
+    if(!miembros.length)for(const r of ['/groups/'+g.id+'/users','/groups/'+g.id+'/members']){try{miembros=lista(await getJ(r));break}catch(e){err=e.message}}
+    if(miembros.some(u=>[u.id,u.tiduuid,u.userId].some(x=>x&&yo.has(String(x)))||yo.has(String(u.email||u.emailAddress||'').toLowerCase())))return true;
+  }
+  return false;
+}
+function bloquear(){
+  bloqueado=true;state={};inv=null;
+  document.querySelectorAll('body > section').forEach(s=>s.style.display='none');
+  const s=document.createElement('section');
+  s.innerHTML='<h2>ACCESO RESTRINGIDO</h2><div style="font-size:13px;margin-top:6px">Tu usuario pertenece al grupo <b>«Externo»</b> del proyecto, por lo que no tiene acceso al avance de montaje.</div><div style="font-size:12px;color:#5a6a7e;margin-top:8px">Si crees que es un error, comunícate con NABLA Acero.</div>';
+  document.body.appendChild(s);
+}
+
 async function leerTexto(nombre){
   await carpeta();
   const a=((await tc('/folders/'+carpetaId+'/items'))||[]).find(x=>String(x.type).toUpperCase()==='FILE'&&norm(x.name)===norm(nombre));
@@ -278,7 +318,7 @@ async function resolver(){
 }
 
 async function readSel(){
-  if(!API)return;
+  if(!API||bloqueado)return;
   try{
     if(!Object.keys(names).length)(await API.viewer.getModels()).forEach(m=>names[m.id]=m.name);
     const {res,ign}=await resolver();
@@ -672,6 +712,8 @@ $('bPerm').onclick=async()=>{
   try{
     await carpeta();let t='Usuario: '+user+'\nCarpeta: '+CARPETA+' ('+carpetaId+')\n';
     try{const u=await API.user.getUser();t+='getUser: '+JSON.stringify(u).slice(0,300)+'\n'}catch(e){}
+    try{t+='\n¿Pertenece al grupo «Externo»?: '+((await esExterno())?'SÍ (bloqueado)':'no')+'\n'}catch(e){t+='\nGrupo «Externo»: no se pudo verificar — '+e.message+'\n'}
+    for(const r of ['/groups?projectId='+pid,'/projects/'+pid+'/groups']){try{const x=await fetch(baseTC+r,{headers:{Authorization:'Bearer '+tok}});const b=await x.text();t+='\nGET '+r+' -> '+x.status+'\n'+b.slice(0,600)+'\n'}catch(e){t+='\nGET '+r+' -> error '+e.message+'\n'}}
     const rutas=['/folders/'+carpetaId,'/folders/'+carpetaId+'/permissions','/folders/'+carpetaId+'/permission','/folders/'+carpetaId+'/acl','/projects/'+pid+'/users/me','/users/me'];
     for(const r of rutas){
       try{const x=await fetch(baseTC+r,{headers:{Authorization:'Bearer '+tok}});const b=await x.text();t+='\nGET '+r+' -> '+x.status+'\n'+b.slice(0,700)+'\n'}
